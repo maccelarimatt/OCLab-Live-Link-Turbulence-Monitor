@@ -20,7 +20,7 @@ The Linux PC must have direct USB access to the scope. The same PC serves the we
 
 - Direct integration with [maccelarimatt/Hantek6254BC-Linux-Driver](https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver), pinned to commit `be5663df4f0a93e96c039071f9502c698da678a1`.
 - CH1 → X, CH2 → Y, CH3 → SUM, configurable in TOML. All four acquired channels are archived.
-- A responsive dashboard with live voltage means, within-burst radial wander RMS, signal history, waveform previews, a centroid scatter plot, connection health, and a paginated archive.
+- A responsive dashboard with live voltage means, within-block radial wander RMS, signal history, waveform previews, a centroid scatter plot, connection health, and a paginated archive.
 - Automatic recording without opening a browser; automatic USB reconnect; explicit low-disk and failed-write states; hourly session rotation.
 - Durable SQLite transactions containing **every sample in every successfully recorded capture**, upstream ADC wire codes, host UTC timestamps, acquisition timing, and experiment/calibration metadata.
 - Public CSV summaries, compressed raw CSV downloads, metadata JSON, and a documented read-only API.
@@ -102,31 +102,36 @@ For another machine on the local network, pass `--host 0.0.0.0` and browse to th
 
 ## Acquisition and scientific interpretation
 
-### Bursts, rates and timestamps
+### Continuous recording, rates and timestamps
 
-The upstream driver supports four-channel **burst acquisition**, not gapless streaming. The example configuration is set up for turbulence: 25,000 samples/s/channel within each burst, 16,384 samples per burst (0.655 s) and back-to-back captures (`capture_interval_s = 0`). Between bursts there is a gap for USB transfer and re-arming; the dashboard shows the measured **time coverage** (burst time / wall time), and `minutes.csv` reports it per minute. Processing takes about 1–2 % of each burst, so the gaps come from the scope link, not the PC.
+From schema 4 the recording is **continuous**. The driver runs the scope in ROLL mode (`Hantek6254BC.stream()`): the scope samples all four channels at 25,000 samples/s without ever stopping, and a dedicated reader thread empties its 0.655 s memory every 20 ms while acquisition carries on. There is no pause to transfer data to the PC. The reader does nothing but queue the data, so filtering, statistics and disk writes cannot delay it; a stall in processing or a slow disk is absorbed by a queue holding about ten minutes.
+
+The processed stream is saved as **blocks** of `[scope].block_s` seconds (default 1 s, one row in the `captures` table each). Blocks are back to back: within a segment, block *k*+1's first stored sample follows block *k*'s last by exactly one sample interval, so consecutive blocks can be concatenated into one series. Each block records `segment`, `block_index` and `contiguous`. A new segment starts only after a real interruption: the scope reopened after a USB error (`stream_epoch` increases), or samples were lost because the reader fell more than 0.49 s behind (the driver counts them exactly, and the log reports them). The first block of a new segment carries `gap_before_s`. Nothing is ever joined across a gap without saying so. The dashboard's time coverage is 100 % while recording is continuous.
+
+**The PC must not sleep.** A suspend stops everything, so the samples during it are lost; this PC has suspended mid-recording (10 November 2026, 21:15 to 09:13 local). In hardware mode the recorder therefore holds a systemd-logind block on sleep and idle-suspend for as long as it runs (`prevent_sleep = true`; check with `systemd-inhibit --list`, and `/api/live` reports `sleep_blocked`). If the lock is refused, the log says so; then turn off automatic suspend in the power settings. Under the systemd service the `oclab` user has no desktop session, so allow it with a polkit rule, for example `/etc/polkit-1/rules.d/50-oclab-inhibit.rules`: `polkit.addRule(function(a, s) { if (a.id == "org.freedesktop.login1.inhibit-block-sleep" && s.user == "oclab") return polkit.Result.YES; });`. If a suspend happens anyway, the reader notices from the boot clock (which, unlike the monotonic clock the driver uses, keeps counting during suspend) that more time passed than samples arrived, and starts a new segment with `gap_before_s` set, rather than joining across it.
 
 ### Operating frequency and anti-alias filtering
 
-The scope cannot sample below 25 kS/s, so each burst is low-pass filtered on the PC and decimated to the **operating frequency**, `[scope].store_rate_hz` (default 2,500 samples/s per channel). Set it in the configuration or at start-up with `./run.sh --store-rate HZ` (and the scope rate with `--scope-rate HZ`); a change starts a new session with new metadata.
+The scope cannot sample below 25 kS/s, so the stream is low-pass filtered on the PC and decimated to the **operating frequency**, `[scope].store_rate_hz` (default 1,000 samples/s per channel). Set it in the configuration or at start-up with `./run.sh --store-rate HZ` (and the scope rate, 25000 or 50000 when streaming, with `--scope-rate HZ`); a change starts a new session with new metadata.
 
-- `store_rate_hz` must divide the scope `sample_rate` (for 25 kS/s: 25000, 12500, 6250, 5000, 3125, 2500, 1250, 1000, 625, 500, ...). Setting it equal to `sample_rate` stores every scope sample unfiltered.
-- The filter is a linear-phase Kaiser FIR: flat (±0.01 dB) to **0.4 × store_rate_hz**, at least 60 dB down from 0.5 × store_rate_hz, so nothing above the output Nyquist frequency aliases into the data. Usable bandwidth is therefore 0.4 × the operating frequency: 2,500 Sa/s gives 1 kHz, enough for content to 500 Hz with margin. For content up to *f*, choose `store_rate_hz` ≥ 2.5 *f*.
-- Only fully filtered outputs are kept: (taps − 1) scope samples per burst are not stored (29 ms of 655 ms at 2,500 Sa/s). Stored sample *k* is at `t0_s + k / store_rate_hz` after the burst's first scope sample; `t0_s` is half the filter length.
+- `store_rate_hz` must divide the scope `sample_rate` (for 25 kS/s: 25000, 12500, 6250, 5000, 3125, 2500, 1250, 1000, 625, 500, ...), and `block_s × store_rate_hz` must be a whole number. Setting `store_rate_hz` equal to `sample_rate` stores every scope sample unfiltered.
+- The filter is a linear-phase Kaiser FIR: flat (±0.01 dB) to **0.4 × store_rate_hz**, at least 60 dB down from 0.5 × store_rate_hz, so nothing above the output Nyquist frequency aliases into the data. Usable bandwidth is therefore 0.4 × the operating frequency: 1,000 Sa/s gives 400 Hz; 2,500 Sa/s gives 1 kHz. For content up to *f*, choose `store_rate_hz` ≥ 2.5 *f*.
+- The filter runs continuously across blocks, keeping its state, so no samples are lost at block boundaries; the stored series is identical to filtering the whole stream in one go. Only at the start of a segment are the first half-filter-length of scope samples (18 ms at 1,000 Sa/s) used without producing an output.
 - Averaging also reduces scope quantisation noise, so stored values keep sub-code resolution (int16, 1/64 ADC code).
 - `clipped` marks stored samples whose filter window included an ADC-rail sample on X, Y or SUM.
-- Each capture's `scintillation_index` = var(SUM)/mean(SUM)² over the valid stored samples. It is band-limited to the operating bandwidth and includes detector and scope noise; it is not by itself Cn².
+- Each block's `scintillation_index` = var(SUM)/mean(SUM)² over the valid stored samples. It is band-limited to the operating bandwidth and includes detector and scope noise; it is not by itself Cn².
 
-Per-capture voltage means, position and wander statistics are still computed from every scope sample before decimation.
+Per-block voltage means, position and wander statistics are computed from every scope sample of the block (25,000 per second) before decimation.
 
-- `host_started_utc` / `host_started_ns`: host time just before invoking acquisition (including connection setup on the first attempt).
-- `host_received_utc` / `host_received_ns`: host time immediately after the driver returns the capture.
-- `sample_time_s`: time relative to the first scope sample in that burst, `t0_s + sample_index / store_rate_hz` (schema 3; `sample_index / sample_rate_hz` for older sessions). It is **not** an absolute UTC sample timestamp or a time across concatenated bursts.
-- `acquisition_elapsed_s` and `since_previous_start_s`: monotonic host timing for acquisition latency and the interval from the previous successfully saved capture start. Failed attempts therefore leave an observable gap.
+- `host_started_utc` / `host_started_ns`: host UTC of the block's stored sample 0. The scope's own sample clock is tied to the NTP-disciplined host clock using the smallest USB latency seen over the last minute, so sample *k* of a block is at `host_started_ns + k / store_rate_hz`. Consecutive blocks' times agree to well under a millisecond.
+- `host_received_utc` / `host_received_ns`: host UTC of the end of the block (the start of the next one).
+- `sample_time_s` in `raw.csv.gz`: `sample_index / store_rate_hz` within the block (t0_s = 0 from schema 4).
+- `acquisition_elapsed_s`: seconds from the end of the block until it was processed (queue and filter latency, normally under a second). `since_previous_start_s`: start-to-start interval, equal to `block_s` while continuous.
+- `first_scope_frame`: index of the block's first scope sample in the current stream epoch.
 
-Synchronise the PC clock with NTP. The scope supplies no GPS/PPS or hardware UTC time through this driver. Do not concatenate raw files as if bursts were contiguous, or infer exact sample UTC times by adding relative time to a host timestamp. Spectral/turbulence analysis must account for sampling gaps, detector bandwidth, scope settings and calibration.
+Synchronise the PC clock with NTP. The scope supplies no GPS/PPS or hardware UTC time through this driver. Sessions recorded before schema 4 are burst-mode: their bursts are not contiguous (see the VOA section) and must not be concatenated.
 
-The browser receives updates every second, including the newly saved capture summaries. History retains up to 7,200 summaries in the browser; it displays the selected window within the current session so different calibration sessions are not mixed. The latest-burst preview keeps at most 256 points and can miss narrow peaks. **Downloads retain all waveform samples**, regardless of preview reduction. A reconnect replays up to 600 recent summaries; reload the page to fetch a longer history from disk.
+The browser receives updates every second, including the newly saved capture summaries. History retains up to 7,200 summaries in the browser; it displays the selected window within the current session so different calibration sessions are not mixed. The latest-block preview keeps at most 256 points and can miss narrow peaks. **Downloads retain all waveform samples**, regardless of preview reduction. A reconnect replays up to 600 recent summaries; reload the page to fetch a longer history from disk.
 
 ### Voltage, position and wander
 
@@ -146,7 +151,7 @@ Some breakout electronics already normalise their position outputs. In that case
 
 Position statistics exclude samples where corrected SUM is below `minimum_sum_v`, where **any mapped X/Y/SUM channel** reaches the driver's ADC rails (wire code ≤28 or ≥227), or, when `saturation_v` is set, where the detector itself is saturated (SUM above it, or |X| or |Y| above it; `saturated_fraction` per capture). For the Thorlabs PDP90A, set `saturation_v = 4.0` and use 1 V/div on all channels, which matches its ±4 V (X, Y) and 0–4 V (SUM) outputs; its position is x = Lx·ΔX/(2·SUM) with Lx = Ly = 10 mm, so `x_scale_mm = y_scale_mm = 5.0` with the difference-over-sum model. No valid samples produces `null` in JSON and empty position/RMS fields in CSV, never a false zero. A capture with some valid samples reports statistics over that valid subset alongside its valid/clipped/low-SUM fractions. The clipping flag only detects scope rail saturation, not saturation inside the detector or breakout box.
 
-`wander_rms = sqrt(var(position_x) + var(position_y))` within each burst, relative to that burst's centroid. Until calibrated its unit is ratio (or V for the voltage model). The scatter plot shows the sequence of **burst centroids**; its spread is a different quantity from the within-burst RMS. Neither measurement automatically establishes atmospheric turbulence strength, scintillation index or Cn².
+`wander_rms = sqrt(var(position_x) + var(position_y))` within each block (each burst before schema 4), relative to that block's centroid. Until calibrated its unit is ratio (or V for the voltage model). The scatter plot shows the sequence of **block centroids**; its spread is a different quantity from the within-block RMS. Neither measurement automatically establishes atmospheric turbulence strength, scintillation index or Cn².
 
 Before research collection, check the driver against a known voltage reference and the scope's calibration output, choose suitable channel ranges, check DC offsets/no clipping, and measure the detector/breakout position calibration at your measurement plane. The [driver's documented limitations](https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver#current-limitations) apply. Configuration changes require a restart, creating a new session with new metadata.
 
@@ -223,8 +228,10 @@ raw = pd.read_csv(base + "/raw.csv.gz", compression="gzip")
 minutes = pd.read_csv(base + "/minutes.csv")
 weather = pd.read_csv(base + "/weather.csv")
 wind = weather[weather.kind == "W"]
-# Analyse separate bursts; do not assume adjacent capture IDs are contiguous samples.
-first_burst = raw[raw.capture_id == raw.capture_id.iloc[0]]
+# Schema 4: blocks in the same segment are back to back and can be joined in capture order.
+# Older (burst-mode) sessions: analyse bursts separately; they are not contiguous.
+first_segment = summary[summary.segment == summary.segment.iloc[0]]
+series = raw[raw.capture_id.isin(first_segment.capture_id)]
 ```
 
 Set `[experiment].data_license` and `contact` to your lab-approved research reuse terms before publishing. Public downloads do not themselves grant a particular licence; the default explicitly leaves terms unspecified. Metadata may be public, so include only information you intend to share. The visual identity is inspired by the [Wits OC Lab](https://www.wits.ac.za/oclab/); this application does not include or invent an official university crest.

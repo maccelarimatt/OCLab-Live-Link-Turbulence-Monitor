@@ -74,6 +74,54 @@ def any_in_window(flags: np.ndarray, factor: int) -> np.ndarray:
     return np.lib.stride_tricks.sliding_window_view(flags, len(h))[::factor].any(axis=1)
 
 
+def stream_plan(sample_rate: int, store_rate: int, block_s: float) -> dict:
+    """Decimation parameters for a continuous stream cut into blocks of block_s seconds.
+
+    Output sample j of a stream segment is centred on scope sample j * factor + delay of that
+    segment, where delay = (taps - 1) / 2; there are no per-block edge losses.
+    """
+    p = plan(sample_rate, store_rate, sample_rate * 2)  # depth only affects the burst-mode count
+    block = block_s * store_rate
+    if not 0.1 <= block_s <= 60 or abs(block - round(block)) > 1e-9:
+        raise ValueError(f"block_s must be 0.1-60 s and hold a whole number of stored samples at {store_rate} Sa/s")
+    return {"factor": p["factor"], "taps": p["taps"], "bandwidth_hz": p["bandwidth_hz"],
+            "delay_samples": (p["taps"] - 1) // 2, "delay_s": (p["taps"] - 1) / 2 / sample_rate,
+            "block_stored": int(round(block)), "block_frames": int(round(block)) * p["factor"]}
+
+
+class StreamDecimator:
+    """Anti-alias filter and decimator that keeps its state between chunks.
+
+    Feeding a stream in chunks of any size gives exactly the output of filtering the whole
+    stream at once with decimate()/any_in_window(): the last (taps - 1) input samples are
+    carried over to the next chunk, so nothing is lost at chunk boundaries.
+    """
+
+    def __init__(self, factor: int, channels: int = 4, flag_rows: int = 2):
+        self.factor = factor
+        h = fir(factor)
+        self.taps = 1 if h is None else len(h)
+        self.values = np.zeros((channels, 0))
+        self.flags = np.zeros((flag_rows, 0), dtype=bool)
+        self.produced = 0  # Output samples emitted so far in this segment
+
+    def push(self, values: np.ndarray, flags: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """values (channels, n) float, flags (rows, n) bool -> (channels, m) filtered, (rows, m) any-in-window."""
+        self.values = np.concatenate([self.values, values], axis=1)
+        self.flags = np.concatenate([self.flags, flags], axis=1)
+        available = self.values.shape[1]
+        m = 0 if available < self.taps else (available - self.taps) // self.factor + 1
+        if not m:
+            return np.zeros((self.values.shape[0], 0)), np.zeros((self.flags.shape[0], 0), dtype=bool)
+        used = (m - 1) * self.factor + self.taps
+        out = decimate(self.values[:, :used], self.factor)
+        out_flags = np.stack([any_in_window(row, self.factor) for row in self.flags[:, :used]])
+        self.values = self.values[:, m * self.factor:]
+        self.flags = self.flags[:, m * self.factor:]
+        self.produced += m
+        return out, out_flags
+
+
 def to_codes(volts: np.ndarray, volts_per_div) -> np.ndarray:
     """Scope volts (before probe factors) -> int16 ADC codes x CODE_SCALE about mid-scale."""
     scale = CODES_PER_DIV * CODE_SCALE / np.asarray(volts_per_div, dtype=float)[:, None]

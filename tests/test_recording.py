@@ -90,11 +90,11 @@ def test_device_failure_reconnects_without_inventing_measurements(tmp_path):
     class Source:
         attempts = 0
         closed = 0
-        def capture(self):
+        def stream(self):
             self.attempts += 1
             if self.attempts <= 2:
                 raise RuntimeError("USB disconnected")
-            return demo.capture()
+            return demo.stream()
         def close(self):
             self.closed += 1
     recorder.source = Source()
@@ -200,7 +200,7 @@ def test_uncalibrated_scope_is_not_recorded(tmp_path):
     from oclab.acquisition import CalibrationUnavailable
     settings, recorder = setup(tmp_path)
     class Source:
-        def capture(self):
+        def stream(self):
             raise CalibrationUnavailable("calibration could not be read")
         def close(self):
             pass

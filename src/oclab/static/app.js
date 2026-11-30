@@ -53,7 +53,7 @@ function renderSnapshot(snapshot) {
     $("position-calibration").textContent = s.position_unit === "mm" ? "Calibrated" : "Uncalibrated";
     $("valid-fraction").textContent = `${fmt(s.valid_fraction * 100, 1)}%`;
     $("scintillation").textContent = fmt(s.scintillation_index, 4);
-    // Fraction of wall time inside bursts over the selected window; the gaps are USB transfer and re-arming.
+    // Fraction of wall time covered by saved blocks over the selected window: 100% when continuous.
     const recent = selectedHistory().filter((p) => Number.isFinite(p.since_previous_start_s));
     const span = recent.reduce((a, p) => a + p.since_previous_start_s, 0);
     $("coverage").textContent = span > 0 ? `${fmt(recent.reduce((a, p) => a + p.burst_duration_s, 0) / span * 100, 0)}%` : "—";
@@ -814,7 +814,7 @@ async function init() {
     $("mode-banner").hidden = config.mode !== "demo";
     const s = config.scope, c = config.calibration, e = config.experiment;
     $("sample-rate").textContent = `${count(s.sample_rate)} Sa/s / channel`;
-    $("burst-depth").textContent = `${count(s.depth)} samples · ${fmt(s.depth / s.sample_rate * 1000, 0)} ms`;
+    $("burst-depth").textContent = `continuous · ${fmt(s.block_s, 1)} s blocks`;
     const bandwidth = s.store_rate_hz === s.sample_rate ? s.store_rate_hz / 2 : s.store_rate_hz * 0.4;
     $("store-rate").textContent = `${count(s.store_rate_hz)} Sa/s · ${count(bandwidth)} Hz band`;
     [s.x_channel, s.y_channel, s.sum_channel].forEach((channel, i) => { document.querySelectorAll(".channel")[i].textContent = `CH${channel}`; });
