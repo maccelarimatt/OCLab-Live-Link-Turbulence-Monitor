@@ -16,4 +16,4 @@ starlette==1.6.0
 typing-extensions==4.16.0
 typing-inspection==0.4.4
 uvicorn==0.52.4
-hantek6254bc-linux @ git+https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver@be5663df4f0a93e96c039071f9502c698da678a1
+hantek6254bc-linux @ git+https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver@e1bb04dbd6f951b6770f6b5359e1973d411d06d2

@@ -60,10 +60,12 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
     summaries = []
     for session in sessions:
         session["metadata"] = json.loads(session["metadata"])
-        if session["metadata"].get("schema_version", 1) < 3:
+        if session["metadata"].get("schema_version", 1) < 3:  # 3 = bursts, 4 = continuous blocks
             raise SystemExit(f"{session['id']} predates the decimated format (schema 3)")
         scope = session["metadata"]["settings"]["scope"]
         ids, started, received, codes, clipped, t0, rate = [], [], [], [], [], None, None
+        continuous = session["metadata"].get("contiguous", False)
+        segment, block_index, gap_before = [], [], []
         for row in db.execute("SELECT id, summary, waveform FROM captures WHERE session_id=? ORDER BY id", (session["id"],)):
             summary = {**json.loads(row["summary"]), "capture_id": row["id"]}
             summaries.append(summary)
@@ -71,6 +73,9 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
                 codes.append(w["codes"]); clipped.append(w["clipped"])
                 t0, rate = float(w["t0_s"]), int(w["store_rate_hz"])
             ids.append(row["id"]); started.append(summary["host_started_ns"]); received.append(summary["host_received_ns"])
+            if continuous:
+                segment.append(summary["segment"]); block_index.append(summary["block_index"])
+                gap_before.append(np.nan if summary["gap_before_s"] is None else summary["gap_before_s"])
         codes, clipped = np.array(codes, dtype=np.int16), np.array(clipped, dtype=bool)
         path = out / "waveforms" / f"{session['id']}.h5"
         with h5py.File(path, "w") as f:
@@ -83,9 +88,17 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
                 x_channel=scope["x_channel"], y_channel=scope["y_channel"], sum_channel=scope["sum_channel"],
                 description="codes[capture, channel, k] are int16 scope ADC codes x 64 about mid-scale, after anti-alias "
                             "filtering and decimation to store_rate_hz. volts = codes * volts_per_count[channel] "
-                            "(probe-corrected, no offset correction). Sample k of a capture is at t0_s + k / store_rate_hz "
-                            "after that burst's first scope sample; bursts are not contiguous. clipped[capture, k] is true "
-                            "where a mapped X/Y/SUM sample under the filter reached the scope's ADC rails.",
+                            "(probe-corrected, no offset correction). "
+                            + ("CONTINUOUS recording: each capture is a block, and sample k of a block is at "
+                               "host_started_ns + k / store_rate_hz. Blocks with the same segment and consecutive "
+                               "block_index are back to back with no missing samples, so they can be concatenated; "
+                               "gap_before_s is the length of a real interruption before the first block of a segment. "
+                               if continuous else
+                               "Sample k of a capture is at t0_s + k / store_rate_hz after that burst's first scope sample; "
+                               "bursts are not contiguous. ")
+                            + "clipped[capture, k] is true where a mapped X/Y/SUM sample under the filter reached the "
+                              "scope's ADC rails.",
+                continuous=continuous,
                 metadata_json=json.dumps(session["metadata"]))
             f.create_dataset("codes", data=codes, chunks=(min(64, len(codes)), 4, codes.shape[2]), shuffle=True,
                              compression="gzip", compression_opts=9)
@@ -93,6 +106,10 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
             f.create_dataset("capture_id", data=np.array(ids, dtype=np.int64))
             f.create_dataset("host_started_ns", data=np.array(started, dtype=np.int64))
             f.create_dataset("host_received_ns", data=np.array(received, dtype=np.int64))
+            if continuous:
+                f.create_dataset("segment", data=np.array(segment, dtype=np.int64))
+                f.create_dataset("block_index", data=np.array(block_index, dtype=np.int64))
+                f.create_dataset("gap_before_s", data=np.array(gap_before, dtype=float))
         with h5py.File(path, "r") as f:  # Verify the file against the archive values just read
             if not (np.array_equal(f["codes"][...], codes) and np.array_equal(f["clipped"][...], clipped)
                     and np.array_equal(f["capture_id"][...], ids)):

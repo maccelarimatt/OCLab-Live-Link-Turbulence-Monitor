@@ -7,7 +7,9 @@ import tomllib
 
 from hantek6254bc import ScopeConfig
 
-from .decimation import plan
+from .decimation import stream_plan
+
+STREAM_RATES = (25_000, 50_000)  # Scope rates the driver can stream continuously (ROLL mode)
 
 
 @dataclass
@@ -19,7 +21,8 @@ class ScopeSettings:
     x_channel: int = 1
     y_channel: int = 2
     sum_channel: int = 3
-    store_rate_hz: int = 2500   # Operating frequency: archived samples/s after anti-alias filtering
+    store_rate_hz: int = 1000   # Operating frequency: archived samples/s after anti-alias filtering
+    block_s: float = 1.0        # Seconds of the continuous stream per saved record (records are back to back)
     bus: int | None = None
     address: int | None = None
 
@@ -70,10 +73,11 @@ class Settings:
     data_dir: str = "./data"
     host: str = "127.0.0.1"
     port: int = 8000
-    capture_interval_s: float = 0.5
+    capture_interval_s: float = 0.5  # Burst mode only; continuous recording ignores it
     session_duration_s: float = 3600
     minimum_free_disk_mb: float = 1024
     retry_interval_s: float = 5
+    prevent_sleep: bool = True     # Hardware mode: stop the PC suspending while recording (systemd-inhibit)
     record_on_start: bool = True   # False: show live data but save nothing until logging is switched on
     control_token: str = ""        # Secret that unlocks the logging toggle through a proxy; never published
     scope: ScopeSettings = field(default_factory=ScopeSettings)
@@ -104,8 +108,12 @@ class Settings:
         if len(self.scope.probe_factors) != 4 or any(p <= 0 for p in self.scope.probe_factors):
             raise ValueError("Provide four positive probe_factors")
         if self.capture_interval_s < 0 or self.session_duration_s < 1 or self.retry_interval_s < 0.1:
-            raise ValueError("Capture interval must be >= 0 s (0 = back-to-back), retry interval >= 0.1 s; session duration >= 1 s")
-        plan(self.scope.sample_rate, self.scope.store_rate_hz, self.scope.depth)
+            raise ValueError("Capture interval must be >= 0 s, retry interval >= 0.1 s; session duration >= 1 s")
+        if self.scope.sample_rate not in STREAM_RATES:
+            raise ValueError(f"Continuous recording needs a scope sample_rate of {' or '.join(map(str, STREAM_RATES))} S/s")
+        plan = stream_plan(self.scope.sample_rate, self.scope.store_rate_hz, self.scope.block_s)
+        if plan["block_frames"] <= plan["delay_samples"]:
+            raise ValueError("block_s is too short for the anti-alias filter at this store rate")
         if self.minimum_free_disk_mb < 0 or not 1 <= self.port <= 65535:
             raise ValueError("Invalid disk threshold or port")
         c = self.calibration

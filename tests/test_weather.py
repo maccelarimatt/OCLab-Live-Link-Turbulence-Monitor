@@ -270,7 +270,7 @@ def test_fake_source_end_to_end_with_captures(tmp_path):
     assert rows(recorder.store, "env_samples")[0]["dht_rh"] is None
     assert len(rows(recorder.store, "weather_headers")) == 1
     meta = session["metadata"]
-    assert meta["schema_version"] == 3
+    assert meta["schema_version"] == 4
     assert meta["weather"]["header"]["firmware"] == "pico-weather"
     assert meta["weather"]["association"]["window_s"] == 10
     assert any("Cn2" in c for c in meta["weather"]["caveats"])

@@ -50,7 +50,8 @@ def test_export_is_lossless_and_complete(tmp_path):
                 _, expected, clipped, _ = Store.decode(row["waveform"], session["metadata"]["settings"]["scope"])
                 assert f["capture_id"][k] == row["id"]
                 assert np.array_equal(volts[k], expected) and np.array_equal(f["clipped"][k], clipped)
-            assert json.loads(f.attrs["metadata_json"])["schema_version"] == 3
+            assert json.loads(f.attrs["metadata_json"])["schema_version"] == 4
+            assert f.attrs["continuous"] and f["block_index"].shape == f["capture_id"].shape
 
     rows = list(csv.DictReader(io.TextIOWrapper(gzip.open(out / "captures.csv.gz"), newline="")))
     assert len(rows) == totals["captures"] and rows[0]["source"] == "demo"

@@ -16,7 +16,7 @@ def main():
     parser.add_argument("--port", type=int)
     parser.add_argument("--store-rate", type=int, metavar="HZ",
                         help="operating frequency: archived samples/s per channel (usable bandwidth 0.4 x HZ)")
-    parser.add_argument("--scope-rate", type=int, metavar="HZ", help="scope sample rate within each burst")
+    parser.add_argument("--scope-rate", type=int, metavar="HZ", help="scope sample rate: 25000 or 50000 (continuous streaming)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:

@@ -12,7 +12,7 @@ dependencies = [
   "uvicorn>=0.34,<1",
   "numpy>=2,<3",
   "pyserial>=3.5,<4",
-  "hantek6254bc-linux @ git+https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver@be5663df4f0a93e96c039071f9502c698da678a1",
+  "hantek6254bc-linux @ git+https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver@e1bb04dbd6f951b6770f6b5359e1973d411d06d2",
 ]
 
 [project.optional-dependencies]

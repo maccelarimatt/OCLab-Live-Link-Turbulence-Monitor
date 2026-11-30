@@ -34,12 +34,12 @@
       <article class="metric"><div class="metric-label"><span class="channel x">CH1</span> X-axis signal</div><div class="metric-value"><span id="x-value">—</span><span class="unit">V</span></div><div class="metric-note">Burst mean <span id="x-std">σ — V</span></div></article>
       <article class="metric"><div class="metric-label"><span class="channel y">CH2</span> Y-axis signal</div><div class="metric-value"><span id="y-value">—</span><span class="unit">V</span></div><div class="metric-note">Burst mean <span id="y-std">σ — V</span></div></article>
       <article class="metric"><div class="metric-label"><span class="channel sum">CH3</span> Received SUM</div><div class="metric-value"><span id="sum-value">—</span><span class="unit">V</span></div><div class="metric-note">Detector signal <span id="sum-std">σ — V</span></div></article>
-      <article class="metric"><div class="metric-label"><span class="metric-cross" aria-hidden="true">⊹</span> Within-burst wander</div><div class="metric-value"><span id="wander-value">—</span><span id="position-unit" class="unit">ratio</span></div><div class="metric-note">Radial RMS about centroid <span id="position-calibration">Uncalibrated</span></div></article>
+      <article class="metric"><div class="metric-label"><span class="metric-cross" aria-hidden="true">⊹</span> Within-block wander</div><div class="metric-value"><span id="wander-value">—</span><span id="position-unit" class="unit">ratio</span></div><div class="metric-note">Radial RMS about centroid <span id="position-calibration">Uncalibrated</span></div></article>
     </section>
 
     <section class="plots">
       <article class="panel signal-panel">
-        <div class="panel-heading"><div><p class="eyebrow">01 / SIGNAL</p><h2>Received signals</h2></div><div class="segmented" role="group" aria-label="Signal chart mode"><button class="selected" id="trend-tab" aria-pressed="true">History</button><button id="waveform-tab" aria-pressed="false">Latest burst</button></div></div>
+        <div class="panel-heading"><div><p class="eyebrow">01 / SIGNAL</p><h2>Received signals</h2></div><div class="segmented" role="group" aria-label="Signal chart mode"><button class="selected" id="trend-tab" aria-pressed="true">History</button><button id="waveform-tab" aria-pressed="false">Latest block</button></div></div>
         <div class="chart-toolbar"><div class="legend"><span><i class="x-line"></i>X axis</span><span><i class="y-line"></i>Y axis</span><span><i class="sum-line"></i>SUM</span></div><label id="window-control">Window <select id="time-window" aria-label="History time window"><option value="60">1 minute</option><option value="300" selected>5 minutes</option><option value="900">15 minutes</option></select></label></div>
         <div class="chart-wrap"><canvas id="signal-chart" role="img" aria-label="X, Y and SUM voltage history. Exact latest values are shown above."></canvas><div class="chart-empty" id="signal-empty">Waiting for recorded measurements</div><div id="chart-tooltip" hidden></div></div>
         <div class="panel-foot"><span id="signal-caption">Capture means · time in UTC · gaps are not interpolated</span><span id="chart-count">0 captures</span></div>
@@ -52,7 +52,7 @@
       </article>
     </section>
 
-    <div class="acquisition-strip"><span><i class="record-icon" aria-hidden="true"></i><strong id="record-state">Waiting to record</strong></span><span>Scope rate <strong id="sample-rate">—</strong></span><span>Stored at <strong id="store-rate">—</strong></span><span>Burst depth <strong id="burst-depth">—</strong></span><span>Time coverage <strong id="coverage">—</strong></span><span>Scintillation σ<sub>I</sub>² <strong id="scintillation">—</strong></span><span>Valid position samples <strong id="valid-fraction">—</strong></span><span id="quality-note">No measurements yet</span></div>
+    <div class="acquisition-strip"><span><i class="record-icon" aria-hidden="true"></i><strong id="record-state">Waiting to record</strong></span><span>Scope rate <strong id="sample-rate">—</strong></span><span>Stored at <strong id="store-rate">—</strong></span><span>Recording <strong id="burst-depth">—</strong></span><span>Time coverage <strong id="coverage">—</strong></span><span>Scintillation σ<sub>I</sub>² <strong id="scintillation">—</strong></span><span>Valid position samples <strong id="valid-fraction">—</strong></span><span id="quality-note">No measurements yet</span></div>
 
     <section id="weather" class="panel weather-panel" aria-labelledby="weather-title">
       <div class="panel-heading"><div><p class="eyebrow">03 / WEATHER</p><h2 id="weather-title">Weather at the link</h2></div><span class="small-tag" id="weather-tag">Pico W · connecting</span></div>
@@ -109,7 +109,7 @@
         <dl class="equipment"><div><dt>Source</dt><dd id="laser-name">CW532-005 · 532 nm</dd></div><div><dt>Optical path</dt><dd id="path-length">300 m round trip</dd></div><div><dt>Detector</dt><dd id="detector-name">PDP90A</dd></div><div><dt>Acquisition</dt><dd>Hantek 6254BC · USB</dd></div></dl>
       </div>
     </section>
-    <p class="measurement-note"><strong>Reading the measurements.</strong> SUM is a voltage proxy for received intensity, not calibrated optical power. Position requires the correct breakout model and calibration; ratio values are not millimetres. Wander RMS is calculated within each burst. Waveform samples are uniformly spaced within a capture; USB captures have gaps and host timestamps are approximate. The cup anemometer responds slowly, so wind statistics are not turbulence-resolving, and no sensor here measures Cn².</p>
+    <p class="measurement-note"><strong>Reading the measurements.</strong> SUM is a voltage proxy for received intensity, not calibrated optical power. Position requires the correct breakout model and calibration; ratio values are not millimetres. Wander RMS is calculated within each block. The scope records continuously: each block follows the previous one with no missing samples, and host timestamps are approximate. The cup anemometer responds slowly, so wind statistics are not turbulence-resolving, and no sensor here measures Cn².</p>
   </main>
   <footer><div class="shell footer-inner"><span>WITS <span class="footer-divider">/</span> Optical Communications Lab</span><span>Live link observatory <span class="footer-divider">·</span> <a href="/docs">Research API ↗</a></span></div></footer>
 </body>
