@@ -57,6 +57,20 @@ def plan(sample_rate: int, store_rate: int, depth: int) -> dict:
             "t0_s": (taps - 1) / 2 / sample_rate}
 
 
+def stream_plan(sample_rate: int, store_rate: int) -> dict:
+    """Decimation of a continuous stream cut into 1 s blocks of `sample_rate` frames.
+
+    Each block is filtered together with `context` scope samples from either
+    neighbour, so its `store_rate` outputs are centred exactly on scope samples
+    0, factor, 2 x factor, ... of the block: stored sample k of block b is at
+    b + k / store_rate seconds on the scope clock, and consecutive blocks join
+    with no gap, overlap or edge transient.
+    """
+    p = plan(sample_rate, store_rate, sample_rate)
+    return {"factor": p["factor"], "taps": p["taps"], "context": (p["taps"] - 1) // 2,
+            "stored": store_rate, "bandwidth_hz": p["bandwidth_hz"], "t0_s": 0.0}
+
+
 def decimate(values: np.ndarray, factor: int) -> np.ndarray:
     """Filter and decimate the last axis of a float array."""
     h = fir(factor)

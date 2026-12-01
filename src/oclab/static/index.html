@@ -109,7 +109,7 @@
         <dl class="equipment"><div><dt>Source</dt><dd id="laser-name">CW532-005 · 532 nm</dd></div><div><dt>Optical path</dt><dd id="path-length">300 m round trip</dd></div><div><dt>Detector</dt><dd id="detector-name">PDP90A</dd></div><div><dt>Acquisition</dt><dd>Hantek 6254BC · USB</dd></div></dl>
       </div>
     </section>
-    <p class="measurement-note"><strong>Reading the measurements.</strong> SUM is a voltage proxy for received intensity, not calibrated optical power. Position requires the correct breakout model and calibration; ratio values are not millimetres. Wander RMS is calculated within each burst. Waveform samples are uniformly spaced within a capture; USB captures have gaps and host timestamps are approximate. The cup anemometer responds slowly, so wind statistics are not turbulence-resolving, and no sensor here measures Cn².</p>
+    <p class="measurement-note"><strong>Reading the measurements.</strong> SUM is a voltage proxy for received intensity, not calibrated optical power. Position requires the correct breakout model and calibration; ratio values are not millimetres. Wander RMS is calculated within each capture (a burst, or a 1 s block when streaming). Waveform samples are uniformly spaced within a capture; burst captures have gaps between them, stream blocks are contiguous, and host timestamps are approximate. The cup anemometer responds slowly, so wind statistics are not turbulence-resolving, and no sensor here measures Cn².</p>
   </main>
   <footer><div class="shell footer-inner"><span>WITS <span class="footer-divider">/</span> Optical Communications Lab</span><span>Live link observatory <span class="footer-divider">·</span> <a href="/docs">Research API ↗</a></span></div></footer>
 </body>

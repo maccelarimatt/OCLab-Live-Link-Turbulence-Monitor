@@ -7,7 +7,8 @@ import shutil
 import threading
 import time
 
-from .acquisition import CalibrationUnavailable, DemoSource, HardwareSource, analyse, decimate_capture
+from .acquisition import (CalibrationUnavailable, StreamBlock, analyse, decimate_block, decimate_capture,
+                          make_source)
 from .config import Settings
 from .storage import Store, ns_to_utc
 from .weather import WeatherRecorder, unavailable
@@ -19,7 +20,7 @@ class Recorder:
     def __init__(self, settings: Settings, source=None, weather_source=None):
         self.settings = settings
         self.store = Store(settings.data_dir)
-        self.source = source or (DemoSource(settings) if settings.mode == "demo" else HardwareSource(settings))
+        self.source = source or make_source(settings)
         # Separate thread and state; shares only the store and the process lock.
         self.weather = WeatherRecorder(settings, self.store, weather_source)
         # Whether captures (and weather) are saved; otherwise they are only shown live.
@@ -118,9 +119,25 @@ class Recorder:
             self.store.finish_session(self.session_id, status, header)
             self.session_id = None
 
+    @staticmethod
+    def stream_fields(block: StreamBlock, previous) -> dict:
+        """Timing and health of a stream block; previous = (stream_id, index, started_ns) of the last one."""
+        if previous and previous[0] == block.stream_id:
+            since = float(block.index - previous[1])  # Scope clock: exactly 1.0 when contiguous
+            if since != 1:
+                logger.error("Stream gap: %d s of data missing before block %d", since - 1, block.index)
+        else:
+            since = None if previous is None else (block.started_ns - previous[2]) / 1e9
+        return {"host_started_ns": block.started_ns, "host_received_ns": block.received_ns,
+                "since_previous_start_s": since, "acquisition": "stream", "stream_id": block.stream_id,
+                "stream_block": block.index, "lost_frames": block.lost_frames,
+                "scope_backlog_max": block.backlog_max, "queued_blocks": block.queued,
+                "sample_clock_offset_ms": block.host_offset_ns / 1e6}
+
     def run(self):
         session_started = 0
         previous_start = None
+        previous_block = None
         try:
             while not self.stop_event.is_set():
                 start = time.monotonic()
@@ -144,7 +161,8 @@ class Recorder:
                         received_ns = time.time_ns()
                         elapsed = time.monotonic() - start
                         summary, preview = analyse(capture, self.settings)
-                        stored, decimated = decimate_capture(capture, self.settings)
+                        streaming = isinstance(capture, StreamBlock)
+                        stored, decimated = (decimate_block if streaming else decimate_capture)(capture, self.settings)
                         summary.update(decimated)
                     except CalibrationUnavailable:
                         logger.error("Scope zero-level calibration unavailable; not recording. Retrying.")
@@ -161,9 +179,14 @@ class Recorder:
                         self.stop_event.wait(self.settings.retry_interval_s)
                         continue
                     summary.update(source=self.settings.mode, host_started_ns=started_ns,
-                                   host_received_ns=received_ns, host_started_utc=ns_to_utc(started_ns),
-                                   host_received_utc=ns_to_utc(received_ns), acquisition_elapsed_s=elapsed,
+                                   host_received_ns=received_ns, acquisition_elapsed_s=elapsed,
                                    since_previous_start_s=None if previous_start is None else start - previous_start)
+                    if streaming:
+                        summary.update(self.stream_fields(capture, previous_block))
+                        previous_block = (capture.stream_id, capture.index, capture.started_ns)
+                        received_ns = capture.received_ns
+                    summary.update(host_started_utc=ns_to_utc(summary["host_started_ns"]),
+                                   host_received_utc=ns_to_utc(summary["host_received_ns"]))
                     try:
                         summary.update(self.weather.associate(received_ns))
                     except Exception:
@@ -198,7 +221,8 @@ class Recorder:
                         logger.exception("Unable to mark interrupted recording")
                     self.stop_event.wait(self.settings.retry_interval_s)
                     continue
-                self.stop_event.wait(max(0, self.settings.capture_interval_s - (time.monotonic() - start)))
+                if not streaming:  # A stream paces itself: the next block is already on its way
+                    self.stop_event.wait(max(0, self.settings.capture_interval_s - (time.monotonic() - start)))
         finally:
             self.close_source()
             try:

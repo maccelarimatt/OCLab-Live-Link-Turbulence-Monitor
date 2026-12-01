@@ -7,7 +7,10 @@ import tomllib
 
 from hantek6254bc import ScopeConfig
 
-from .decimation import plan
+from .decimation import plan, stream_plan
+
+ACQUISITION_MODES = ("stream", "burst")
+STREAM_MAX_SAMPLE_RATE = 50_000  # Driver ROLL-mode limit (verified at 25 kS/s)
 
 
 @dataclass
@@ -20,6 +23,9 @@ class ScopeSettings:
     y_channel: int = 2
     sum_channel: int = 3
     store_rate_hz: int = 2500   # Operating frequency: archived samples/s after anti-alias filtering
+    # "stream": gapless ROLL-mode recording saved as consecutive 1 s blocks.
+    # "burst": separate depth-sample bursts with a USB-transfer gap between them.
+    acquisition: str = "burst"
     bus: int | None = None
     address: int | None = None
 
@@ -98,6 +104,10 @@ class Settings:
         if self.control_token and len(self.control_token) < 16:
             raise ValueError("control_token must be at least 16 characters (or empty to disable remote control)")
         self.scope.driver_config()
+        if self.scope.acquisition not in ACQUISITION_MODES:
+            raise ValueError("scope.acquisition must be \"stream\" or \"burst\"")
+        if self.scope.acquisition == "stream" and self.scope.sample_rate > STREAM_MAX_SAMPLE_RATE:
+            raise ValueError(f"Continuous streaming supports scope sample rates up to {STREAM_MAX_SAMPLE_RATE} S/s")
         channels = (self.scope.x_channel, self.scope.y_channel, self.scope.sum_channel)
         if len(set(channels)) != 3 or any(type(c) is not int or c not in range(1, 5) for c in channels):
             raise ValueError("X, Y and SUM must use three distinct channels from 1 to 4")
@@ -105,7 +115,10 @@ class Settings:
             raise ValueError("Provide four positive probe_factors")
         if self.capture_interval_s < 0 or self.session_duration_s < 1 or self.retry_interval_s < 0.1:
             raise ValueError("Capture interval must be >= 0 s (0 = back-to-back), retry interval >= 0.1 s; session duration >= 1 s")
-        plan(self.scope.sample_rate, self.scope.store_rate_hz, self.scope.depth)
+        if self.scope.acquisition == "stream":
+            stream_plan(self.scope.sample_rate, self.scope.store_rate_hz)
+        else:
+            plan(self.scope.sample_rate, self.scope.store_rate_hz, self.scope.depth)
         if self.minimum_free_disk_mb < 0 or not 1 <= self.port <= 65535:
             raise ValueError("Invalid disk threshold or port")
         c = self.calibration
@@ -134,13 +147,13 @@ class Settings:
         return data
 
 
-def load_settings(path: str | None = None, store_rate=None, scope_rate=None, **overrides) -> Settings:
+def load_settings(path: str | None = None, store_rate=None, scope_rate=None, acquisition=None, **overrides) -> Settings:
     data = {}
     if path:
         with Path(path).open("rb") as stream:
             data = tomllib.load(stream)
     # Command-line operating frequency / scope rate override the [scope] table.
-    for key, value in (("store_rate_hz", store_rate), ("sample_rate", scope_rate)):
+    for key, value in (("store_rate_hz", store_rate), ("sample_rate", scope_rate), ("acquisition", acquisition)):
         if value is not None:
             data.setdefault("scope", {})[key] = value
     for name, cls in (("scope", ScopeSettings), ("calibration", Calibration), ("experiment", Experiment),

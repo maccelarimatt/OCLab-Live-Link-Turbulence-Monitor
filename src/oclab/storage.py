@@ -13,9 +13,9 @@ import zlib
 import numpy as np
 
 from . import __version__
-from .decimation import plan, volts_per_count
+from .decimation import plan, stream_plan, volts_per_count
 
-DRIVER_REVISION = "be5663df4f0a93e96c039071f9502c698da678a1"
+DRIVER_REVISION = "6284540233956f0b6fed9e94cbcd04932124f840"
 SUMMARY_COLUMNS = [
     "capture_id", "session_id", "source", "host_started_utc", "host_received_utc",
     "host_started_ns", "host_received_ns", "acquisition_elapsed_s", "since_previous_start_s",
@@ -30,6 +30,9 @@ SUMMARY_COLUMNS = [
     # Schema 3: archived series decimated to the operating frequency.
     "store_rate_hz", "stored_samples", "bandwidth_hz", "scintillation_index", "stored_valid_fraction",
     "unused_channel", "unused_channel_mean_v", "saturated_fraction",
+    # Schema 4: continuous (stream) acquisition; one row per contiguous 1 s block.
+    "acquisition", "stream_id", "stream_block", "lost_frames", "scope_backlog_max", "queued_blocks",
+    "sample_clock_offset_ms",
 ]
 MINUTE_COLUMNS = [
     "minute_start_utc", "captures", "covered_s", "coverage_fraction",
@@ -137,18 +140,40 @@ class Store:
 
     def start_session(self, settings, weather=None) -> str:
         session_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
-        metadata = {
-            "schema_version": 3, "application_version": __version__,
+        scope = settings.scope
+        filter_text = "Linear-phase Kaiser FIR, unity DC gain, flat to 0.4 x store rate, >= 60 dB attenuation from 0.5 x store rate"
+        codes_text = ("codes (4,M) int16 = scope ADC codes x 64 about mid-scale after anti-alias filtering and decimation "
+                      "to store_rate_hz; clipped (M) bool, true where any mapped X/Y/SUM sample under the filter reached the "
+                      "ADC rails; Volts = codes x volts_per_div x probe_factor / (31 x 64). No offset correction applied to "
+                      "archived voltage columns.")
+        if scope.acquisition == "stream":
+            metadata = {
+                "schema_version": 4, "acquisition": "stream",
+                "time_basis": "Continuous ROLL-mode stream cut into 1 s blocks on the scope's sample clock. Stored sample k "
+                              "of block stream_block is at stream_block + k / store_rate_hz seconds after the stream started; "
+                              "blocks of one stream_id with consecutive stream_block numbers are contiguous (no gap or overlap). "
+                              "host_started_ns = host UTC of the stream start + stream_block seconds; sample_clock_offset_ms "
+                              "is the host clock minus that (scope crystal drift, NTP steps). No hardware UTC timestamp.",
+                "decimation": {**stream_plan(scope.sample_rate, scope.store_rate_hz), "store_rate_hz": scope.store_rate_hz,
+                               "filter": filter_text + "; each 1 s block is filtered with `context` scope samples from its "
+                                                       "neighbours, so blocks join with no edge transients or lost samples."},
+                "raw_format": "Per-block NPZ: " + codes_text + " t0_s = 0: stored sample 0 is at the block's first scope sample.",
+            }
+        else:
+            metadata = {
+                "schema_version": 3, "acquisition": "burst",
+                "time_basis": "UTC host call-start and receive timestamps; sample time is relative within each burst. No hardware UTC timestamp. Bursts are not contiguous.",
+                "decimation": {**plan(scope.sample_rate, scope.store_rate_hz, scope.depth), "store_rate_hz": scope.store_rate_hz,
+                               "filter": filter_text + "; valid convolution only (no edge transients)."},
+                "raw_format": "Per-capture NPZ: " + codes_text + " t0_s = time of stored sample 0 after the burst's first scope sample.",
+            }
+        metadata.update({
+            "application_version": __version__,
             "driver_repository": "https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver",
             "driver_revision": DRIVER_REVISION, "settings": settings.public(),
-            "time_basis": "UTC host call-start and receive timestamps; sample time is relative within each burst. No hardware UTC timestamp. Bursts are not contiguous.",
-            "statistics": "Voltage mean and population std use all samples. Position mean and radial RMS about the burst centroid use only unclipped samples with corrected SUM >= minimum_sum_v. scintillation_index = var(SUM)/mean(SUM)^2 of the stored band-limited series over valid stored samples; it includes detector and scope noise.",
-            "decimation": {**plan(settings.scope.sample_rate, settings.scope.store_rate_hz, settings.scope.depth),
-                           "store_rate_hz": settings.scope.store_rate_hz,
-                           "filter": "Linear-phase Kaiser FIR, unity DC gain, flat to 0.4 x store rate, >= 60 dB attenuation from 0.5 x store rate; valid convolution only (no edge transients)."},
-            "raw_format": "Per-capture NPZ: codes (4,M) int16 = scope ADC codes x 64 about mid-scale after anti-alias filtering and decimation to store_rate_hz; clipped (M) bool, true where any mapped X/Y/SUM sample under the filter reached the ADC rails; t0_s = time of stored sample 0 after the burst's first scope sample. Volts = codes x volts_per_div x probe_factor / (31 x 64). No offset correction applied to archived voltage columns.",
+            "statistics": "Voltage mean and population std use all samples. Position mean and radial RMS about the capture centroid use only unclipped samples with corrected SUM >= minimum_sum_v. scintillation_index = var(SUM)/mean(SUM)^2 of the stored band-limited series over valid stored samples; it includes detector and scope noise.",
             "weather": weather,
-        }
+        })
         with self.connect() as db:
             db.execute("INSERT INTO sessions(id,started_utc,status,mode,metadata) VALUES(?,?,?,?,?)",
                        (session_id, utc_now(), "recording", settings.mode, json.dumps(metadata)))
@@ -424,7 +449,7 @@ class Store:
         s = settings.scope
         x_i, y_i, sum_i = s.x_channel - 1, s.y_channel - 1, s.sum_channel - 1
         scale = volts_per_count(s.volts_per_div, s.probe_factors)
-        ids, started, received, t0, codes, clipped = [], [], [], [], [], []
+        ids, started, received, t0, codes, clipped, blocks = [], [], [], [], [], [], []
         spectra = {}
         rate = s.store_rate_hz
         for row in self.export_rows(session["id"], session["export_through_capture_id"], raw=True):
@@ -432,6 +457,7 @@ class Store:
             with np.load(io.BytesIO(row["waveform"]), allow_pickle=False) as w:
                 c, clip, start = w["codes"], w["clipped"], float(w["t0_s"])
             ids.append(row["id"]); started.append(summary["host_started_ns"]); received.append(summary["host_received_ns"])
+            blocks.append(summary.get("stream_block", -1))
             t0.append(start); codes.append(c); clipped.append(clip)
             v = c * scale[:, None]
             total = v[sum_i] - settings.calibration.sum_offset_v
@@ -459,6 +485,7 @@ class Store:
         arrays = {
             "capture_id": np.array(ids, dtype=np.int64), "host_started_ns": np.array(started, dtype=np.int64),
             "host_received_ns": np.array(received, dtype=np.int64), "t0_s": np.array(t0),
+            "stream_block": np.array(blocks, dtype=np.int64),
             "codes": np.array(codes, dtype=np.int16).reshape(len(codes), 4, n),
             "clipped": np.array(clipped, dtype=bool).reshape(len(clipped), n),
             "volts_per_count": scale, "store_rate_hz": np.array(rate),
@@ -469,8 +496,11 @@ class Store:
             "psd_intensity": mean_psd(0), "psd_x": mean_psd(1), "psd_y": mean_psd(2),
             "readme": np.array(
                 "codes (captures, 4, M) int16; volts = codes * volts_per_count[channel] (probe-corrected, no offset "
-                "correction). Sample k of a capture is at t0_s + k / store_rate_hz after that burst's first scope "
-                "sample; bursts are not contiguous. clipped (captures, M). psd_*: per-UTC-minute mean one-sided "
+                "correction). Sample k of a capture is at t0_s + k / store_rate_hz after that capture's first scope "
+                "sample. " + ("Captures are contiguous 1 s stream blocks: codes.transpose(1, 0, 2).reshape(4, -1) is "
+                              "the continuous series wherever stream_block increases by 1. "
+                              if session["metadata"].get("acquisition") == "stream" else "Bursts are not contiguous. ")
+                + "clipped (captures, M). psd_*: per-UTC-minute mean one-sided "
                 "periodograms (Hann) of fully valid bursts: intensity = SUM/mean(SUM) (1/Hz), x/y = position "
                 "(unit^2/Hz, position_unit in metadata)."),
         }
