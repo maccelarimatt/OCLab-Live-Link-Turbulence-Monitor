@@ -18,7 +18,7 @@ The Linux PC must have direct USB access to the scope. The same PC serves the we
 
 ## What is included
 
-- Direct integration with [maccelarimatt/Hantek6254BC-Linux-Driver](https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver), pinned to commit `be5663df4f0a93e96c039071f9502c698da678a1`.
+- Direct integration with [maccelarimatt/Hantek6254BC-Linux-Driver](https://github.com/maccelarimatt/Hantek6254BC-Linux-Driver), pinned to commit `6284540233956f0b6fed9e94cbcd04932124f840` (gapless ROLL-mode streaming).
 - CH1 → X, CH2 → Y, CH3 → SUM, configurable in TOML. All four acquired channels are archived.
 - A responsive dashboard with live voltage means, within-burst radial wander RMS, signal history, waveform previews, a centroid scatter plot, connection health, and a paginated archive.
 - Automatic recording without opening a browser; automatic USB reconnect; explicit low-disk and failed-write states; hourly session rotation.
@@ -102,17 +102,27 @@ For another machine on the local network, pass `--host 0.0.0.0` and browse to th
 
 ## Acquisition and scientific interpretation
 
-### Bursts, rates and timestamps
+### Continuous recording, bursts and timestamps
 
-The upstream driver supports four-channel **burst acquisition**, not gapless streaming. The example configuration is set up for turbulence: 25,000 samples/s/channel within each burst, 16,384 samples per burst (0.655 s) and back-to-back captures (`capture_interval_s = 0`). Between bursts there is a gap for USB transfer and re-arming; the dashboard shows the measured **time coverage** (burst time / wall time), and `minutes.csv` reports it per minute. Processing takes about 1–2 % of each burst, so the gaps come from the scope link, not the PC.
+`[scope].acquisition` selects how the scope is read (`./run.sh --acquisition stream|burst` overrides it):
+
+- **`stream` (the example configuration): gapless.** The driver runs the scope in its ROLL mode, in which it records without stopping into its 64 KB circular memory (0.655 s at 25 kS/s) while a dedicated reader thread follows the write pointer and reads everything behind it about every 20 ms. The stream is cut on the scope's own sample clock into consecutive **1 s blocks**, and each block is one archive row of exactly `store_rate_hz` samples per channel. Analysis and saving work through a queue that holds up to 10 minutes of blocks in PC memory, so a slow disk never stops the scope being read. Verified on the 6254BC at 25 kS/s with a 60 Hz sine: no lost, repeated or mismatched samples. If samples are ever lost (the reader more than 0.6 s late), the blocks around the loss are not saved and the next block reports `lost_frames`; samples are never joined across a gap.
+- **`burst`: the original method.** 16,384-sample bursts (0.655 s) with a USB-transfer and re-arm gap after each, about 8 % of the time.
+
+The dashboard shows the measured **time coverage**, and `minutes.csv` reports it per minute: 100 % in stream mode unless blocks were lost.
+
+In stream mode each block's summary adds `stream_id`, `stream_block` (block number since the stream started), `lost_frames`, `scope_backlog_max` (fullest the scope memory got: 1 = overflowing), `queued_blocks` and `sample_clock_offset_ms`. Blocks of one `stream_id` with consecutive `stream_block` numbers are contiguous: stored sample *k* of block *b* is at *b* + *k* / `store_rate_hz` seconds on the scope clock, so concatenating them gives the continuous series. `host_started_ns` is the host UTC of the stream start plus `stream_block` seconds, which keeps block times exactly 1 s apart; `sample_clock_offset_ms` is how far the host clock has moved from that (scope crystal drift, typically well under 1 s over 10 h). A reconnect starts a new `stream_id`. Session rotation does not interrupt the stream.
+
+At 1,000 samples/s the archive grows by roughly 18 MB per hour, and the HDF5 export by roughly 12 MB per hour (estimated from the November recordings).
 
 ### Operating frequency and anti-alias filtering
 
-The scope cannot sample below 25 kS/s, so each burst is low-pass filtered on the PC and decimated to the **operating frequency**, `[scope].store_rate_hz` (default 2,500 samples/s per channel). Set it in the configuration or at start-up with `./run.sh --store-rate HZ` (and the scope rate with `--scope-rate HZ`); a change starts a new session with new metadata.
+The scope cannot sample below 25 kS/s, so the data is low-pass filtered on the PC and decimated to the **operating frequency**, `[scope].store_rate_hz` (1,000 samples/s per channel in the example configuration; 2,500 if unset). Set it in the configuration or at start-up with `./run.sh --store-rate HZ` (and the scope rate with `--scope-rate HZ`); a change starts a new session with new metadata.
 
 - `store_rate_hz` must divide the scope `sample_rate` (for 25 kS/s: 25000, 12500, 6250, 5000, 3125, 2500, 1250, 1000, 625, 500, ...). Setting it equal to `sample_rate` stores every scope sample unfiltered.
 - The filter is a linear-phase Kaiser FIR: flat (±0.01 dB) to **0.4 × store_rate_hz**, at least 60 dB down from 0.5 × store_rate_hz, so nothing above the output Nyquist frequency aliases into the data. Usable bandwidth is therefore 0.4 × the operating frequency: 2,500 Sa/s gives 1 kHz, enough for content to 500 Hz with margin. For content up to *f*, choose `store_rate_hz` ≥ 2.5 *f*.
-- Only fully filtered outputs are kept: (taps − 1) scope samples per burst are not stored (29 ms of 655 ms at 2,500 Sa/s). Stored sample *k* is at `t0_s + k / store_rate_hz` after the burst's first scope sample; `t0_s` is half the filter length.
+- Bursts: only fully filtered outputs are kept: (taps − 1) scope samples per burst are not stored (29 ms of 655 ms at 2,500 Sa/s). Stored sample *k* is at `t0_s + k / store_rate_hz` after the burst's first scope sample; `t0_s` is half the filter length.
+- Stream: each 1 s block is filtered together with half a filter length of scope samples from each neighbouring block, so nothing is trimmed and the blocks join without edge effects. `t0_s` is 0: stored sample *k* is centred exactly on the block's scope sample *k* × (`sample_rate` / `store_rate_hz`).
 - Averaging also reduces scope quantisation noise, so stored values keep sub-code resolution (int16, 1/64 ADC code).
 - `clipped` marks stored samples whose filter window included an ADC-rail sample on X, Y or SUM.
 - Each capture's `scintillation_index` = var(SUM)/mean(SUM)² over the valid stored samples. It is band-limited to the operating bandwidth and includes detector and scope noise; it is not by itself Cn².

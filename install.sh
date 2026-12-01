@@ -55,6 +55,26 @@ if [ ! -d .venv ]; then
 fi
 
 .venv/bin/python -m pip install -r requirements.lock
+# pip counts an installed package as up to date when its version matches, even if
+# requirements.lock now pins a different git commit of it (the driver stays 0.1.0
+# across commits). Reinstall the driver whenever the installed commit is not the pinned one.
+oclab_driver=$(grep '^hantek6254bc-linux @ git+' requirements.lock)
+if ! .venv/bin/python - "$oclab_driver" <<'PY'
+import json
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
+
+wanted = sys.argv[1].rsplit("@", 1)[1].strip()
+try:
+    installed = json.loads(distribution("hantek6254bc-linux").read_text("direct_url.json") or "{}")
+except PackageNotFoundError:
+    installed = {}
+sys.exit(installed.get("vcs_info", {}).get("commit_id") != wanted)
+PY
+then
+    echo "Installing the pinned scope driver commit"
+    .venv/bin/python -m pip install --force-reinstall --no-deps "$oclab_driver"
+fi
 .venv/bin/python -m pip install --no-deps -e .
 .venv/bin/python -c 'from oclab.__main__ import main; import oclab; print("Installed:", oclab.__file__)'
 echo "Ready. From your normal Linux terminal, start a demo with:"

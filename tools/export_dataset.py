@@ -64,6 +64,8 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
             raise SystemExit(f"{session['id']} predates the decimated format (schema 3)")
         scope = session["metadata"]["settings"]["scope"]
         ids, started, received, codes, clipped, t0, rate = [], [], [], [], [], None, None
+        stream = session["metadata"].get("acquisition") == "stream"
+        blocks, stream_ids = [], []
         for row in db.execute("SELECT id, summary, waveform FROM captures WHERE session_id=? ORDER BY id", (session["id"],)):
             summary = {**json.loads(row["summary"]), "capture_id": row["id"]}
             summaries.append(summary)
@@ -71,8 +73,23 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
                 codes.append(w["codes"]); clipped.append(w["clipped"])
                 t0, rate = float(w["t0_s"]), int(w["store_rate_hz"])
             ids.append(row["id"]); started.append(summary["host_started_ns"]); received.append(summary["host_received_ns"])
+            if stream:
+                blocks.append(summary["stream_block"]); stream_ids.append(summary["stream_id"])
         codes, clipped = np.array(codes, dtype=np.int16), np.array(clipped, dtype=bool)
         path = out / "waveforms" / f"{session['id']}.h5"
+        if stream:
+            # A run of blocks is contiguous while the stream is unchanged and stream_block rises by exactly 1.
+            names = list(dict.fromkeys(stream_ids))
+            stream_index = np.array([names.index(i) for i in stream_ids], dtype=np.int64)
+            blocks = np.array(blocks, dtype=np.int64)
+            breaks = np.flatnonzero((np.diff(blocks) != 1) | (np.diff(stream_index) != 0)) + 1
+            timing = ("The captures are consecutive 1 s blocks of one continuous recording: within a stream, block "
+                      "stream_block b holds the samples at b + k / store_rate_hz s after the stream started, so "
+                      "codes[a:z].transpose(1, 0, 2).reshape(4, -1) is a gapless series for each run listed in "
+                      "run_first_capture / run_captures (one run if the whole session is gapless).")
+        else:
+            timing = ("Sample k of a capture is at t0_s + k / store_rate_hz after that burst's first scope sample; "
+                      "bursts are not contiguous.")
         with h5py.File(path, "w") as f:
             f.attrs.update(
                 session_id=session["id"], mode=session["mode"], status=session["status"],
@@ -83,9 +100,9 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
                 x_channel=scope["x_channel"], y_channel=scope["y_channel"], sum_channel=scope["sum_channel"],
                 description="codes[capture, channel, k] are int16 scope ADC codes x 64 about mid-scale, after anti-alias "
                             "filtering and decimation to store_rate_hz. volts = codes * volts_per_count[channel] "
-                            "(probe-corrected, no offset correction). Sample k of a capture is at t0_s + k / store_rate_hz "
-                            "after that burst's first scope sample; bursts are not contiguous. clipped[capture, k] is true "
+                            "(probe-corrected, no offset correction). " + timing + " clipped[capture, k] is true "
                             "where a mapped X/Y/SUM sample under the filter reached the scope's ADC rails.",
+                acquisition="stream" if stream else "burst",
                 metadata_json=json.dumps(session["metadata"]))
             f.create_dataset("codes", data=codes, chunks=(min(64, len(codes)), 4, codes.shape[2]), shuffle=True,
                              compression="gzip", compression_opts=9)
@@ -93,13 +110,21 @@ def export(data_dir: Path, out: Path, start_utc: str, end_utc: str, mode: str) -
             f.create_dataset("capture_id", data=np.array(ids, dtype=np.int64))
             f.create_dataset("host_started_ns", data=np.array(started, dtype=np.int64))
             f.create_dataset("host_received_ns", data=np.array(received, dtype=np.int64))
+            if stream:
+                f.attrs["stream_ids"] = names
+                f.create_dataset("stream_block", data=blocks)
+                f.create_dataset("stream_index", data=stream_index)  # Into the stream_ids attribute
+                runs = np.concatenate([[0], breaks])
+                f.create_dataset("run_first_capture", data=runs.astype(np.int64))
+                f.create_dataset("run_captures", data=np.diff(np.append(runs, len(ids))).astype(np.int64))
         with h5py.File(path, "r") as f:  # Verify the file against the archive values just read
             if not (np.array_equal(f["codes"][...], codes) and np.array_equal(f["clipped"][...], clipped)
                     and np.array_equal(f["capture_id"][...], ids)):
                 raise SystemExit(f"Verification failed for {path}")
         totals["captures"] += len(ids)
         totals["stored_samples_per_channel"] += int(codes.shape[0] * codes.shape[2])
-        print(f"  {session['id']}  {len(ids):5d} captures  {path.stat().st_size / 1e6:6.1f} MB  verified", flush=True)
+        runs = f"  {len(breaks) + 1} gapless run(s)" if stream else ""
+        print(f"  {session['id']}  {len(ids):5d} captures  {path.stat().st_size / 1e6:6.1f} MB  verified{runs}", flush=True)
 
     write_gzip_csv(out / "captures.csv.gz", SUMMARY_COLUMNS, ([s.get(k) for k in SUMMARY_COLUMNS] for s in summaries))
     # Weather: from one association window before the first session to the end of the last.
