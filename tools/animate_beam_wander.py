@@ -3,15 +3,16 @@
 Usage (the commands that produced the committed GIFs):
     python tools/animate_beam_wander.py datasets/2026-11-11_night
     python tools/animate_beam_wander.py datasets/2026-11-19_night --exclude-before 2026-11-19T18:16Z
+    python tools/animate_beam_wander.py datasets/2026-11-30_night
 
 Needs numpy, pandas, h5py, matplotlib and pillow. Writes <dataset>/plots/09_beam_wander.gif.
 
 Each capture with a position (same rule as plot_wander_weather.py: >= 50 unsaturated stored samples)
-is split into --bins equal stretches (4 by default, about 0.16 s each) and the mean position and SUM
+is split into --bins equal stretches (4 by default, about 0.16 s of a burst or 0.25 s of a 1 s block) and the mean position and SUM
 of each stretch is drawn as a faint dot. The line traces the beam's path through those points as a
 trailing running mean over --smooth seconds of data (5 by default), so it shows how the beam moved
 while the dots show the faster wander around it. The line breaks where consecutive captures are more
-than 5 s apart (a saturated stretch). Line and dots are coloured by received SUM (usable samples
+than 5 s apart (a saturated or dark stretch). Line and dots are coloured by received SUM (usable samples
 only, 0.5 to 4 V) and fade out over --trail frames.
 
 A cursor sweeps through the captures with a position at an even rate, so long saturated stretches

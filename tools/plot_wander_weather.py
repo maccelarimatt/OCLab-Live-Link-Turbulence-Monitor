@@ -3,6 +3,7 @@
 Usage (the commands that produced the committed graphs):
     python tools/plot_wander_weather.py datasets/2026-11-11_night
     python tools/plot_wander_weather.py datasets/2026-11-19_night --exclude-before 2026-11-19T18:16Z
+    python tools/plot_wander_weather.py datasets/2026-11-30_night
 
 --exclude-before drops wander and centroid for captures started before that UTC time; use it for
 minutes the dataset README calls unrepresentative (on 19 November, link set-up until 18:16 UTC).
@@ -14,9 +15,12 @@ Needs numpy, pandas, h5py and matplotlib. Writes into <dataset>/plots/:
 and <dataset>/plots/wander_xy_per_capture.csv.gz, the per-capture X/Y wander behind them.
 
 Wander X and Y are the population standard deviations of 5*X/SUM and 5*Y/SUM (mm) within each
-burst, over stored samples with 0.5 V <= SUM <= 4.0 V that are not clipped (the rule in the
+burst (or continuous-mode block), over stored samples with 0.5 V <= SUM <= 4.0 V that are not clipped (the rule in the
 dataset README). sqrt(wanderX^2 + wanderY^2) is the radial wander, comparable with wander_rms in
 captures.csv.gz, which the recorder computed from the full 25 kS/s burst.
+
+Burst-mode nights (before 30 November 2026) are labelled "0.65 s burst"; continuous recordings
+(every capture has contiguous = True) are labelled by their block length, e.g. "1 s block".
 """
 from __future__ import annotations
 
@@ -36,7 +40,7 @@ import pandas as pd
 SAST = "Africa/Johannesburg"
 MM_PER_UNIT = 5.0           # PDP90A: 10 mm sensor length, 5 mm per unit of X/SUM
 SUM_MIN, SUM_MAX = 0.5, 4.0
-MIN_VALID = 50              # stored samples (20 ms) needed before a capture's wander is used
+MIN_VALID = 50              # stored samples (20 ms at 2.5 kHz, 50 ms at 1 kHz) needed before a capture's wander is used
 BIN_MIN_VALID = 10          # valid samples needed in one stretch of a capture (animation)
 
 INK, INK2, MUTED = "#1d1d1b", "#55554f", "#8a8a84"
@@ -195,6 +199,14 @@ def decorate(fig, axes, title, subtitle, dawn, xlim, night):
     fig.subplots_adjust(top=1 - (0.5 + 0.22 * (subtitle.count("\n") + 1) + 0.75) / h)
 
 
+def capture_label(cap: pd.DataFrame) -> tuple[str, str]:
+    """("burst"/"block", "0.65 s burst"/"1 s block") for the captures of one dataset."""
+    if "contiguous" in cap and cap.contiguous.astype(str).str.lower().eq("true").all():
+        return "block", f"{cap.burst_duration_s.median():g} s block"
+    # Burst mode: 16,384 samples at 25 kS/s = 0.655 s, which earlier graphs call 0.65 s.
+    return "burst", f"{np.floor(cap.burst_duration_s.median() * 100) / 100:g} s burst"
+
+
 def stats_line(name, v, unit, fmt="{:.1f}"):
     v = v.dropna()
     f = lambda z: fmt.format(z)
@@ -212,8 +224,11 @@ def main():
     style()
 
     print("Reading captures and weather…", file=sys.stderr)
-    cap = pd.read_csv(folder / "captures.csv.gz",
-                      usecols=["capture_id", "host_started_ns", "sum_mean_v", "wander_rms"])
+    wanted = {"capture_id", "host_started_ns", "sum_mean_v", "wander_rms", "burst_duration_s", "contiguous", "bandwidth_hz"}
+    cap = pd.read_csv(folder / "captures.csv.gz", usecols=lambda c: c in wanted)
+    unit, each = capture_label(cap)
+    bw = cap.bandwidth_hz.median()
+    band = f"0 to {bw / 1000:g} kHz" if bw >= 1000 else f"0 to {bw:g} Hz"
     wx = pd.read_csv(folder / "weather.csv.gz",
                      usecols=["kind", "host_received_ns", "wind_ms", "dht_rh", "baro_hpa", "baro_c", "light_v"])
     print("Computing X/Y wander from the waveforms…", file=sys.stderr)
@@ -227,7 +242,8 @@ def main():
     both = cap.dropna(subset=["wander_rms", "wander_radial_mm"])
     r = np.corrcoef(both.wander_rms, both.wander_radial_mm)[0, 1]
     print(f"Check: {len(both)} captures with both; radial wander from stored waveforms vs recorder "
-          f"wander_rms: r = {r:.3f}, median ratio {np.median(both.wander_radial_mm / both.wander_rms):.3f}",
+          f"wander_rms: r = {r:.3f}, median ratio "
+          f"{(both.wander_radial_mm / both.wander_rms).replace([np.inf, -np.inf], np.nan).median():.3f}",
           file=sys.stderr)
 
     tc = local(cap.host_started_ns)
@@ -273,8 +289,8 @@ def main():
                              gridspec_kw={"height_ratios": [1.25, 1.25, 1, 1, 1, 1, 0.8]})
     fig.subplots_adjust(left=0.045, right=0.985, top=0.925, bottom=0.04, hspace=0.5)
     ymax = np.nanmax([m_wx.hi.max(), m_wy.hi.max()]) * 1.05
-    series(axes[0], m_wx, C["x"], "Beam wander X within each 0.65 s burst, RMS (mm)")
-    series(axes[1], m_wy, C["y"], "Beam wander Y within each 0.65 s burst, RMS (mm)")
+    series(axes[0], m_wx, C["x"], f"Beam wander X within each {each}, RMS (mm)")
+    series(axes[1], m_wy, C["y"], f"Beam wander Y within each {each}, RMS (mm)")
     for ax in axes[:2]:
         ax.set_ylim(0, ymax)
     series(axes[2], m_wind, C["wind"], "Wind speed (m/s)")
@@ -290,8 +306,8 @@ def main():
         return m.mid[on.reindex(m.index, fill_value=False)]
 
     decorate(fig, axes, "Beam wander in X and Y with the weather station",
-             f"Wander only where the burst had ≥{MIN_VALID} unsaturated stored samples "
-             f"({have.mean():.0%} of captures, 0 to 1 kHz band); blank stretches are a saturated detector"
+             f"Wander only where the {unit} had ≥{MIN_VALID} unsaturated stored samples "
+             f"({have.mean():.0%} of captures, {band} band); blank stretches are a saturated detector or SUM below 0.5 V"
              + (f"; link set-up before {local(pd.Series([wan.host_started_ns[dropped].max()]))[0]:%H:%M} excluded"
                 if dropped.any() else "") + "\n"
              "Wander: line = 1-minute median, band = middle half of captures  ·  "
