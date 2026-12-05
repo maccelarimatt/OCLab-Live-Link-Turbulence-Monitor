@@ -4,6 +4,7 @@ Usage (the commands that produced the committed GIFs):
     python tools/animate_beam_wander.py datasets/2026-11-11_night
     python tools/animate_beam_wander.py datasets/2026-11-19_night --exclude-before 2026-11-19T18:16Z
     python tools/animate_beam_wander.py datasets/2026-11-30_night
+    python tools/animate_beam_wander.py datasets/2026-12-04_night
 
 Needs numpy, pandas, h5py, matplotlib and pillow. Writes <dataset>/plots/09_beam_wander.gif.
 

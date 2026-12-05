@@ -4,6 +4,7 @@ Usage (the commands that produced the committed graphs):
     python tools/plot_wander_weather.py datasets/2026-11-11_night
     python tools/plot_wander_weather.py datasets/2026-11-19_night --exclude-before 2026-11-19T18:16Z
     python tools/plot_wander_weather.py datasets/2026-11-30_night
+    python tools/plot_wander_weather.py datasets/2026-12-04_night
 
 --exclude-before drops wander and centroid for captures started before that UTC time; use it for
 minutes the dataset README calls unrepresentative (on 19 November, link set-up until 18:16 UTC).
