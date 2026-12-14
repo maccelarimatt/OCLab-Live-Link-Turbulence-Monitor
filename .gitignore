@@ -10,3 +10,4 @@ config.local.toml
 test-results/
 dist/
 build/
+.voa-py38/

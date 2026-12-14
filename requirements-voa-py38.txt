@@ -1,0 +1,6 @@
+# oclab-voa on the lab PC's own Python 3.8 (Ubuntu 20.04, which must not be upgraded:
+# the 5G modem only runs on it). voa.sh installs these into .voa-py38/, never system-wide.
+numpy==1.24.4
+h5py==3.11.0
+pyserial==3.5
+pytest==8.3.5
