@@ -13,12 +13,13 @@ percentage) and press Enter. Ctrl+C to quit; the Arduino keeps sweeping.
 
 --web 8000 also serves the same display at http://<this PC's address>:8000/
 for a laptop on the same network. Every step change is logged with its time
-to voa_runs/voa_sweep_log.csv (or --log), to match against power meter readings.
+to playback/runs/voa_sweep_log.csv (or --log), to match against power meter readings.
 """
 import argparse
 import csv
 import http.server
 import json
+import os
 import re
 import sys
 import threading
@@ -155,7 +156,7 @@ def main():
     ap.add_argument("--port", default="/dev/ttyUSB0")
     ap.add_argument("--vdd", type=float, default=5.0, help="measured Arduino 5V pin (default 5.0)")
     ap.add_argument("--web", type=int, metavar="PORT", help="also serve the display on this TCP port")
-    ap.add_argument("--log", default="voa_runs/voa_sweep_log.csv")
+    ap.add_argument("--log", default=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runs", "voa_sweep_log.csv"))
     args = ap.parse_args()
 
     port = serial.Serial(args.port, 115200, timeout=0.1)

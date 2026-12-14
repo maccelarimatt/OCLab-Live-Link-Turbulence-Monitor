@@ -18,7 +18,7 @@ import sqlite3
 
 import numpy as np
 
-from ..storage import Store
+from oclab.storage import Store
 
 RAIL_LOW, RAIL_HIGH = 28, 227   # Driver wire-code rails (see the README)
 RAIL_MARGIN = 0.98              # Filtered SUM at or above 98 % of the rail voltage counts as clipped

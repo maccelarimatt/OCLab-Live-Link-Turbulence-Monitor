@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from oclab.storage import Store
-from oclab.voa import analysis, board, cli, drive, sources, trace
+from oclab_voa import analysis, board, cli, drive, sources, trace
 
 RATE = 2500
 

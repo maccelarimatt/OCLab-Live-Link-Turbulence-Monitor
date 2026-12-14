@@ -2,11 +2,11 @@
 
     oclab-voa inspect datasets/2026-11-19_night
     oclab-voa prepare datasets/2026-11-19_night --session 20261119T200402Z --start 600 \\
-        --duration 300 --join-bursts --out voa_runs/seg01.csv
-    oclab-voa --vdd 4.97 calibrate --out voa_runs/voa_cal.csv
-    oclab-voa --vdd 4.97 play voa_runs/seg01.csv --cal voa_runs/voa_cal.csv --dry-run
-    oclab-voa --vdd 4.97 play voa_runs/seg01.csv --cal voa_runs/voa_cal.csv
-    oclab-voa validate voa_runs/seg01-run-<time>.csv
+        --duration 300 --join-bursts --out playback/runs/seg01.csv
+    oclab-voa --vdd 4.97 calibrate --out playback/runs/voa_cal.csv
+    oclab-voa --vdd 4.97 play playback/runs/seg01.csv --cal playback/runs/voa_cal.csv --dry-run
+    oclab-voa --vdd 4.97 play playback/runs/seg01.csv --cal playback/runs/voa_cal.csv
+    oclab-voa validate playback/runs/seg01-run-<time>.csv
 
 The VOA is a bright type (more voltage, less light), so every sample goes
 through the calibration; the recording is never sent to it directly.
@@ -24,7 +24,7 @@ import time
 import numpy as np
 
 from . import analysis, board as board_module, drive, sources, trace as trace_module
-from .. import __version__
+from oclab import __version__
 
 DEFAULT_PORT = "/dev/ttyUSB0"
 DEFAULT_MEAN_DBM = -15.0
@@ -156,7 +156,7 @@ def command_calibrate(args, ask=input):
             board.set_code(0)
     meta = {"unit": unit, "vdd": args.vdd, "vmax": args.vmax, "settle_s": args.settle, "port": args.port,
             "monitor_dark_v": dark_monitor, "meter_dark_uw": None if args.monitor else dark_meter,
-            "tool": f"oclab.voa {__version__}"}
+            "tool": f"oclab_voa {__version__}"}
     drive.save_calibration(args.out, rows, meta)
     print(f"Saved {len(rows)} points to {args.out}")
     cal = drive.load_calibration(args.out)
@@ -287,7 +287,7 @@ def command_play(args, ask=input):
     if monitor.size != report["played"]:
         problems.append(f"received {monitor.size} monitor samples for {report['played']} played")
     details = {
-        "tool": f"oclab.voa {__version__}", "started_utc": started.isoformat(timespec="milliseconds"),
+        "tool": f"oclab_voa {__version__}", "started_utc": started.isoformat(timespec="milliseconds"),
         "ended_utc": ended.isoformat(timespec="milliseconds"),
         "time_note": "PC clock when 'G' was sent; the D8 rising edge follows within about a millisecond plus USB latency",
         "accepted": not problems, "problems": problems, "board_report": report, "monitor_samples": int(monitor.size),

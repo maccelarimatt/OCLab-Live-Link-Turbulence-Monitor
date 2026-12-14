@@ -23,8 +23,8 @@ import tempfile
 
 import numpy as np
 
-from .. import __version__
-from ..storage import ns_to_utc
+from oclab import __version__
+from oclab.storage import ns_to_utc
 
 TARGET_RATE_HZ = 1000
 PASSBAND, STOPBAND, ATTENUATION_DB = 0.4, 0.5, 60.0   # Fractions of the lower of the two rates
@@ -273,7 +273,7 @@ def prepare(session, out: Path, start=None, duration_s: float | None = None, dar
     wall_s = (int(session.started_ns[last_burst]) - int(session.started_ns[first])) / 1e9 + session.span_s
     low, high = session.thresholds()
     provenance = {
-        "tool": f"oclab.voa {__version__}",
+        "tool": f"oclab_voa {__version__}",
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "trace_file": out.name, "trace_sha256": digest.hexdigest(),
         "columns": {"t_s": "playback time (s) at 1 kHz", "h": "normalised received power (SUM - dark) / mean",

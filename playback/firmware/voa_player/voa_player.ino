@@ -2,7 +2,7 @@
   voa_player.ino: play 12-bit drive codes from the PC at exactly 1 kHz into the
   MEMS VOA drive circuit, and return the photodetector monitor on A0 for every
   sample. A 512-sample ring buffer keeps PC timing jitter away from the output.
-  Host: python -m oclab.voa (src/oclab/voa). Protocol compatible with
+  Host: python -m oclab_voa (playback/oclab_voa, run with playback/voa.sh). Protocol compatible with
   voa_dac_streamer.ino version 2.
 
   Board: Arduino Uno or Nano (ATmega328P), 115200 baud.

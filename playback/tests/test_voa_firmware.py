@@ -15,7 +15,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from oclab.voa import board, cli, drive
+from oclab_voa import board, cli, drive
 
 ROOT = Path(__file__).parents[1]
 CXX = shutil.which("g++") or shutil.which("clang++")
