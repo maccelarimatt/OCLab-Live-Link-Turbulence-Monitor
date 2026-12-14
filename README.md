@@ -284,10 +284,10 @@ A night at the default settings is about 280 MB, with every file under 25 MB (Gi
 | Arduino | Uno clone (ATmega328P, CH340), `/dev/ttyUSB0`, 115200 baud |
 | D9 | Timer1 10-bit fast PWM at 15.625 kHz. Level n = 0 to 1024 gives n/1024 of the measured 5V pin. n = 0 disconnects the timer and holds D9 low, so 0 V is a true 0 V. |
 | Filter | 1 kΩ / 100 nF, then 10 kΩ / 10 nF |
-| Buffer | LM358 voltage follower, then a 2N2222 emitter follower on an 8 V bench supply driving VOA Positive. Feedback is taken at the VOA pin, and a 10 kΩ pull-down holds 0 V. The hardware ceiling is about 5.8 V; software limits the command to 5 V. |
+| Buffer | LM358 voltage follower, then a 2N2222 emitter follower on an 8 V bench supply driving VOA Positive. Feedback is taken at the VOA pin, and a 10 kΩ pull-down holds 0 V. The hardware ceiling is about 5.8 V (measured 6.0 V with data-in tied to 8 V); software limits the command to 5 V, and the Arduino's 5V pin is the most D9 can give. |
 | D8 | High from the first played sample to the end of playback (scope trigger and modem-log marker) |
-| A0 | Two-Inch Photodetector INTENSITY output, through 10 kΩ with Schottky clamps. INTENSITY is a 1.6 kHz low-passed, scaled copy of the receiver signal, and may not hold the mean level because of the board's DC-subtraction loop. |
-| Optical | 1550 nm DFB laser (about 2 mW at 30 mA), then the VOA, then a fixed attenuator of about 10 dB, then a PIN module on the photodetector, then the B210. Target mean about −15 dBm at the photodetector. |
+| A0 | Two-Inch Photodetector monitor output (the header pin labelled **MON**, marked "< 10 kHz"; called INTENSITY elsewhere in this README), through 10 kΩ with Schottky clamps, and the board GND to Arduino GND. INTENSITY is a 1.6 kHz low-passed, scaled copy of the receiver signal, and may not hold the mean level because of the board's DC-subtraction loop. |
+| Optical | 1550 nm DFB laser, then the VOA, then two 10 dB FC/APC attenuators (20 dB), then a fibre collimator onto the free-space photodetector, whose RF output goes to the B210. As set up in December 2026: 3.5 mW into the VOA. With a single 10 dB attenuator the detector saturated for drive below about 3.8 V; with 20 dB its MON output is linear in light over the whole 0 to 5 V drive (`voa_runs/2026-12-01_link_test_20dB.csv`). Measured VOA (`voa_runs/2026-11-27_voa_sweep.csv`): 0.42 dB insertion loss, flat to about 1.25 V, 3 dB at 3.0 V, 10 dB at 3.85 V, 28.4 dB at 5 V. |
 
 0 V on the VOA means maximum light, so a failure, a reset or an unplugged Arduino gives maximum light. **Opening the serial port resets the Uno**, so every `oclab-voa` command that talks to the board starts with about 2.5 s at 0 V while the bootloader runs.
 
@@ -297,6 +297,7 @@ A night at the default settings is about 280 MB, with every file under 25 MB (Gi
    ```sh
    .venv/bin/python -m pip install -e '.[export]'
    ```
+   **On the lab PC (Ubuntu 20.04, Python 3.8), use `./voa.sh` instead of `oclab-voa`.** That PC must not be upgraded, because the 5G modem only runs on this Ubuntu release, and the main recorder needs Python 3.12. The VOA tool runs on Python 3.8. `./voa.sh` installs its pinned packages ([requirements-voa-py38.txt](requirements-voa-py38.txt)) into `.voa-py38/` inside the project on first use, never system-wide, and uses `sg dialout` for the serial port until the next login. `./voa.sh test` runs the VOA tests. Every `oclab-voa` command below works the same way, for example `./voa.sh --vdd 4.97 set 2.5`.
 2. **Upload the firmware.** Open `firmware/voa_player/voa_player.ino` in the Arduino IDE, choose *Arduino Uno* and the port, upload, and close the Serial Monitor. `OUTPUT_PWM 1` (the default) selects the PWM circuit above. A board still running the older `voa_dac_streamer` version 1 (no A0 monitor) is detected and refused.
 3. **Measure the 5V pin** with a meter and pass it as `--vdd` to every command. Codes are scaled by it, and the 5 V limit is enforced against it.
 4. **Check the drive electrically.** Hold some voltages and measure them at VOA Positive. `0` must read a true 0 V.
