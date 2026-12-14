@@ -1,0 +1,37 @@
+{
+  "_about": "Defaults for this lab PC and bench (December 2026). The control window (playback/voa.sh gui) starts with these; edit here to change them. The 5V pin and calibration you last used are remembered separately in playback/.gui_settings.json.",
+  "arduino_port": "/dev/ttyUSB0",
+  "vdd": "5.00",
+  "hold_after_v": "5.0",
+  "mean_mode": "largest without clipping",
+  "sweep": {"from_v": "0", "to_v": "5", "step_v": "0.25", "hold_s": "10"},
+  "modem": {
+    "flowgraph": "~/Desktop/Maccers USRP Inatel Code/gr-inatel5g/examples/modem_5g_siso_pp.py",
+    "tx_gain": "70",
+    "rx_gain": "35"
+  },
+  "link_check": {"max_tx_gain": "70", "rx_gain": "20", "voa_v": "0"},
+  "default_recording": "2026-11-30_night",
+  "recordings": {
+    "2026-11-30_night": {
+      "session": "20261130T190800Z", "start": "809", "start_utc": "19:21:27", "duration": "60",
+      "dark": "0.0001", "join_bursts": false,
+      "note": "Continuous. Longest clean stretch of the night: 2791 s from 19:21:27 UTC. Dark from 18:21 UTC."
+    },
+    "2026-12-04_night": {
+      "session": "20261204T172342Z", "start": "1808", "start_utc": "17:53:49", "duration": "60",
+      "dark": "-0.0029", "join_bursts": false,
+      "note": "Continuous. 415 s clean from 17:53:49 UTC, the steady period before 18:00. The longer stretch at 02:59 UTC is daylight, not the laser. Dark from 00:23 UTC."
+    },
+    "2026-11-19_night": {
+      "session": "20261119T220403Z", "start": "2670.6", "start_utc": "22:48:33", "duration": "60",
+      "dark": "-0.0006", "join_bursts": true,
+      "note": "Burst mode: bursts are joined end to end (seams, about 11 % faster than real time). 828 s clean from 22:48:33 UTC. Dark from 18:06 UTC."
+    },
+    "2026-11-11_night": {
+      "session": "20261112T024007Z", "start": "1577", "start_utc": "03:06:24", "duration": "30",
+      "dark": "0", "join_bursts": true,
+      "note": "Burst mode, joined. Only 32 s clean anywhere in the night; no dark reference found (0 V assumed)."
+    }
+  }
+}

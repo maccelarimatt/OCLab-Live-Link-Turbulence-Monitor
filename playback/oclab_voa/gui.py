@@ -40,15 +40,28 @@ DATASETS = REPO / "datasets"
 TOOLS = PLAYBACK / "tools"
 SETTINGS = PLAYBACK / ".gui_settings.json"
 SYSTEM_PYTHON = "/usr/bin/python3"
-PORT = cli.DEFAULT_PORT
 MAX_TX_GAIN = 70.0
 
-MODEMS = [
+
+def load_lab_defaults() -> dict:
+    try:
+        return json.loads((PLAYBACK / "lab_defaults.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+LAB = load_lab_defaults()
+PORT = LAB.get("arduino_port", cli.DEFAULT_PORT)
+
+_MODEMS = [
     (Path.home() / "Desktop/Maccers USRP Inatel Code/gr-inatel5g/examples/modem_5g_siso_pp.py",
      "Maccers copy: 30.72 MS/s, MCS 13, external 10 MHz reference"),
     (Path.home() / "Documents/gr-inatelB210ModifiedLog/examples/modem_5g_siso_pp.py",
      "Documents copy: 15.36 MS/s, MCS 6, internal clock"),
 ]
+
+_lab_modem = Path(os.path.expanduser(LAB.get("modem", {}).get("flowgraph", "")))
+MODEMS = sorted(_MODEMS, key=lambda m: m[0] != _lab_modem)
 
 BIG = ("DejaVu Sans", 64, "bold")
 MID = ("DejaVu Sans", 18)
@@ -119,8 +132,8 @@ class App:
             return {}
 
     def save_settings(self):
-        s = {"vdd": self.vdd.get(), "cal": self.cal.get(), "modem": self.modem.get(),
-             "tx_gain": self.tx_gain.get(), "rx_gain": self.rx_gain.get()}
+        # Only measured values are remembered; gains and the rest start at lab_defaults.json each time.
+        s = {"vdd": self.vdd.get(), "cal": self.cal.get()}
         try:
             SETTINGS.write_text(json.dumps(s, indent=1))
         except OSError:
@@ -140,7 +153,7 @@ class App:
         top = ttk.Frame(self.root)
         top.pack(fill="x", padx=6, pady=6)
         ttk.Label(top, text="Arduino 5V pin (V):").pack(side="left")
-        self.vdd = tk.StringVar(value=self.settings.get("vdd", "5.00"))
+        self.vdd = tk.StringVar(value=self.settings.get("vdd", LAB.get("vdd", "5.00")))
         ttk.Entry(top, textvariable=self.vdd, width=6).pack(side="left", padx=(2, 12))
         self.status = ttk.Label(top, text="", font=("DejaVu Sans", 11, "bold"))
         self.status.pack(side="left")
@@ -176,14 +189,14 @@ class App:
         self.cal_box = ttk.Combobox(row, textvariable=self.cal, width=48, state="readonly")
         self.cal_box.pack(side="left", padx=4)
         ttk.Label(row, text="  Mean level:").pack(side="left")
-        self.mean_mode = tk.StringVar(value="largest without clipping")
+        self.mean_mode = tk.StringVar(value=LAB.get("mean_mode", "largest without clipping"))
         ttk.Combobox(row, textvariable=self.mean_mode, width=24, state="readonly",
                      values=("largest without clipping", "mean in calibration units", "mean in dBm (µW cal.)")
                      ).pack(side="left", padx=4)
         self.mean_value = tk.StringVar(value="")
         ttk.Entry(row, textvariable=self.mean_value, width=8).pack(side="left")
         ttk.Label(row, text="  Hold after (V):").pack(side="left")
-        self.hold = tk.StringVar(value="5.0")
+        self.hold = tk.StringVar(value=LAB.get("hold_after_v", "5.0"))
         ttk.Entry(row, textvariable=self.hold, width=5).pack(side="left")
 
         row = ttk.Frame(tab)
@@ -204,6 +217,8 @@ class App:
         self.duration = tk.StringVar(value="60")
         self.dark = tk.StringVar(value="0")
         self.name = tk.StringVar()
+        self.join = tk.BooleanVar(value=False)
+        self.dataset_box.bind("<<ComboboxSelected>>", lambda e: self.fill_recording())
         items = [("Recording", self.dataset_box), ("Session", ttk.Entry(prep, textvariable=self.session, width=20)),
                  ("Start (s or UTC)", ttk.Entry(prep, textvariable=self.start, width=12)),
                  ("Length (s)", ttk.Entry(prep, textvariable=self.duration, width=6)),
@@ -212,6 +227,10 @@ class App:
         for i, (label, w) in enumerate(items):
             ttk.Label(prep, text=label).grid(row=0, column=i, sticky="w", padx=4)
             w.grid(row=1, column=i, sticky="w", padx=4, pady=(0, 6))
+        ttk.Checkbutton(prep, text="Join bursts", variable=self.join).grid(
+            row=1, column=6, sticky="w", padx=4)
+        self.rec_note = ttk.Label(prep, foreground="#555", wraplength=980, justify="left")
+        self.rec_note.grid(row=3, column=0, columnspan=8, sticky="w", padx=4, pady=(0, 4))
         buttons = ttk.Frame(prep)
         buttons.grid(row=2, column=0, columnspan=6, sticky="w", padx=4, pady=(0, 6))
         ttk.Button(buttons, text="Find good windows", command=self.inspect).pack(side="left")
@@ -224,8 +243,9 @@ class App:
         nb.add(tab, text="VOA sweep")
         form = ttk.Frame(tab)
         form.pack(fill="x", padx=6, pady=6)
-        self.sw_from, self.sw_to = tk.StringVar(value="0"), tk.StringVar(value="5")
-        self.sw_step, self.sw_hold = tk.StringVar(value="0.25"), tk.StringVar(value="10")
+        sw = LAB.get("sweep", {})
+        self.sw_from, self.sw_to = tk.StringVar(value=sw.get("from_v", "0")), tk.StringVar(value=sw.get("to_v", "5"))
+        self.sw_step, self.sw_hold = tk.StringVar(value=sw.get("step_v", "0.25")), tk.StringVar(value=sw.get("hold_s", "10"))
         for label, var in (("From (V)", self.sw_from), ("To (V)", self.sw_to), ("Step (V)", self.sw_step),
                            ("Hold (s)", self.sw_hold)):
             ttk.Label(form, text=label).pack(side="left")
@@ -258,8 +278,7 @@ class App:
         ttk.Label(box, text="Flowgraph:").grid(row=0, column=0, sticky="w")
         self.modem_paths = {desc: str(path) for path, desc in MODEMS if path.exists()}
         names = list(self.modem_paths)
-        self.modem = tk.StringVar(value=self.settings.get("modem") if self.settings.get("modem") in names
-                                  else (names[0] if names else ""))
+        self.modem = tk.StringVar(value=names[0] if names else "")
         ttk.Combobox(box, textvariable=self.modem, values=names, width=60, state="readonly").grid(
             row=0, column=1, columnspan=4, sticky="w", padx=4)
         self.modem_path = ttk.Label(box, foreground="#555")
@@ -267,8 +286,9 @@ class App:
         show = lambda *_: self.modem_path.configure(text=self.modem_paths.get(self.modem.get(), ""))
         self.modem.trace_add("write", show)
         show()
-        self.tx_gain = tk.StringVar(value=self.settings.get("tx_gain", "60"))
-        self.rx_gain = tk.StringVar(value=self.settings.get("rx_gain", "35"))
+        md = LAB.get("modem", {})
+        self.tx_gain = tk.StringVar(value=md.get("tx_gain", "70"))
+        self.rx_gain = tk.StringVar(value=md.get("rx_gain", "35"))
         ttk.Label(box, text="TX gain (dB, max 70):").grid(row=1, column=0, sticky="w", pady=8)
         ttk.Spinbox(box, from_=0, to=MAX_TX_GAIN, increment=1, textvariable=self.tx_gain, width=6).grid(
             row=1, column=1, sticky="w")
@@ -291,9 +311,10 @@ class App:
         nb.add(tab, text="Link check (B210)")
         row = ttk.Frame(tab)
         row.pack(fill="x", padx=6, pady=10)
-        self.lk_max = tk.StringVar(value="70")
-        self.lk_rx = tk.StringVar(value="20")
-        self.lk_voa = tk.StringVar(value="0")
+        lk = LAB.get("link_check", {})
+        self.lk_max = tk.StringVar(value=lk.get("max_tx_gain", "70"))
+        self.lk_rx = tk.StringVar(value=lk.get("rx_gain", "20"))
+        self.lk_voa = tk.StringVar(value=lk.get("voa_v", "0"))
         for label, var in (("Up to TX gain (max 70)", self.lk_max), ("RX gain", self.lk_rx), ("VOA held at (V)", self.lk_voa)):
             ttk.Label(row, text=label).pack(side="left")
             ttk.Entry(row, textvariable=var, width=6).pack(side="left", padx=(2, 12))
@@ -464,7 +485,9 @@ class App:
         sets = sorted(p.name for p in DATASETS.iterdir() if p.is_dir()) if DATASETS.exists() else []
         self.dataset_box.configure(values=sets)
         if not self.dataset.get() and sets:
-            self.dataset.set(sets[-1])
+            first = LAB.get("default_recording")
+            self.dataset.set(first if first in sets else sets[-1])
+            self.fill_recording()
 
     # ------------------------------------------------------------------ playback
     def base_cmd(self):
@@ -519,6 +542,55 @@ class App:
         self.run_proc("inspect", [sys.executable, "-m", "oclab_voa", "inspect", DATASETS / self.dataset.get()]
                       + (["--session", self.session.get().strip()] if self.session.get().strip() else []), cwd=REPO)
 
+    def fill_recording(self):
+        """Fill session, start, length, dark and bursts from lab_defaults.json, or find the best window."""
+        night = self.dataset.get()
+        rec = LAB.get("recordings", {}).get(night)
+        if rec:
+            self.session.set(rec.get("session", ""))
+            self.start.set(rec.get("start", ""))
+            self.duration.set(rec.get("duration", "60"))
+            self.dark.set(rec.get("dark", "0"))
+            self.join.set(bool(rec.get("join_bursts")))
+            self.name.set("%s_%s_%ss" % (night.replace("_night", ""), rec.get("start_utc", "").replace(":", "")[:4],
+                                         rec.get("duration", "60")))
+            self.rec_note.configure(text=rec.get("note", ""))
+            return
+        self.session.set(""); self.start.set(""); self.name.set("")
+        self.rec_note.configure(text="Looking for the longest clean window in %s…" % night)
+
+        def find():
+            try:
+                out = subprocess.run([sys.executable, "-m", "oclab_voa", "inspect", str(DATASETS / night), "--json"],
+                                     cwd=str(REPO), env=module_env(), capture_output=True, text=True, timeout=900)
+                sessions = json.loads(out.stdout)
+                best = None
+                for ses in sessions:
+                    for w in ses.get("windows", []):
+                        if w["flagged_fraction"] <= 0.01 and (best is None or w["joined_s"] > best[1]["joined_s"]):
+                            best = (ses, w)
+                joined = any(ses.get("gaps", 0) for ses in sessions)
+
+                def apply():
+                    if self.dataset.get() != night:
+                        return
+                    if not best:
+                        self.rec_note.configure(text="No clean window in %s." % night)
+                        return
+                    ses, w = best
+                    self.session.set(ses["session_id"].split("-")[0])
+                    self.start.set("%.1f" % w["start_s"])
+                    self.duration.set(str(int(min(60, w["joined_s"]))))
+                    self.join.set(joined)
+                    self.name.set("%s_%s_%ss" % (night.replace("_night", ""), w["start_utc"][11:16].replace(":", ""),
+                                                 self.duration.get()))
+                    self.rec_note.configure(text="Longest clean window: %.0f s from %s UTC. Dark not known: 0 V assumed "
+                                                 "unless you enter it." % (w["joined_s"], w["start_utc"][11:19]))
+                self.events.put(("call", apply))
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                self.events.put(("log", "Could not survey %s: %s" % (night, e)))
+        threading.Thread(target=find, daemon=True).start()
+
     def prepare(self):
         if not (self.dataset.get() and self.session.get().strip() and self.start.get().strip()):
             messagebox.showinfo("Prepare", "Give the recording, the session and the start "
@@ -533,6 +605,8 @@ class App:
         cmd = [sys.executable, "-m", "oclab_voa", "prepare", DATASETS / self.dataset.get(),
                "--session", self.session.get().strip(), "--start", self.start.get().strip(),
                "--duration", self.duration.get().strip(), "--dark", self.dark.get().strip() or "0", "--out", out]
+        if self.join.get():
+            cmd.append("--join-bursts")
         self.run_proc("prepare", cmd, cwd=REPO, on_done=lambda rc: self.refresh_files())
 
     def calibrate(self, monitor: bool):

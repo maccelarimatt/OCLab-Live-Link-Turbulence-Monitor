@@ -22,7 +22,7 @@ This folder is the **playback** half of the repository. It takes recordings made
 
 ## Control window
 
-`playback/voa.sh gui`, or the **OC Lab Playback** desktop shortcut ([oclab-playback.desktop](oclab-playback.desktop); right-click it once and choose *Allow Launching*). One window, with the Arduino 5V pin reading at the top and a shared log at the bottom:
+`playback/voa.sh gui`, or the **OC Lab Playback** desktop shortcut. It starts with this bench's settings from [lab_defaults.json](lab_defaults.json) (port, TX gain 70 and RX gain 35, sweep steps, and the best window and dark level of each recording), so nothing needs typing for the usual runs. Choosing a recording fills in its window; for a recording not listed there, the window finds the longest clean stretch itself. The 5V pin and the calibration you last used are remembered. The shortcut file is [oclab-playback.desktop](oclab-playback.desktop); right-click it once and choose *Allow Launching*. One window, with the Arduino 5V pin reading at the top and a shared log at the bottom:
 
 - **Playback.** Lists the prepared traces in `runs/` with their recording, start time, length, scintillation index and fading range. Pick one and a calibration, then *Dry run* or *Play*. Each play is logged and validated automatically. *Stop playback* sets the VOA to 5 V. *Calibrate* runs the calibration, with dialogs for blocking the light and for power-meter readings. *Find good windows* and *Prepare* make new traces from `datasets/`.
 - **VOA sweep.** Steps the VOA through a voltage range with large digits, a countdown and the A0 reading, with pause, next-step and stop. It is logged to `runs/<date>_voa_sweep_gui.csv`, and the VOA is left at 5 V. *Hold one voltage* sets a single level.
