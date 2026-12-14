@@ -4,7 +4,9 @@ This folder is the **playback** half of the repository. It takes recordings made
 
 | Path | What it is |
 |---|---|
-| [voa.sh](voa.sh) | Launcher for the lab PC's Python 3.8: `playback/voa.sh <command>` |
+| [voa.sh](voa.sh) | Launcher for the lab PC's Python 3.8: `playback/voa.sh <command>`, or `playback/voa.sh gui` for the control window |
+| [oclab_voa/gui.py](oclab_voa/gui.py) | The control window (below) |
+| [tools/run_modem.py](tools/run_modem.py) | Runs the Inatel 5G SISO modem flowgraph unchanged, with its TX gain capped at 70 dB and the RX gain set |
 | [oclab_voa/](oclab_voa/) | The `oclab-voa` Python package: read recordings, prepare traces, calibrate, play, validate |
 | [firmware/voa_player/](firmware/voa_player/) | Arduino playback firmware (1 kHz drive, A0 monitor) |
 | [firmware/voa_sweep/](firmware/voa_sweep/), [firmware/voa_driver_test/](firmware/voa_driver_test/) | Bench sketches: slow 0 to 5 V sweep with a large-digit display, and the driver test staircase |
@@ -17,6 +19,17 @@ This folder is the **playback** half of the repository. It takes recordings made
 `oclab-voa` replays recorded received-power fading in the lab. A MEMS variable optical attenuator (VOA) in the RF-over-fibre link that carries the 5G modem (USRP B210) is driven at exactly 1 kHz by an Arduino. The host package is [oclab_voa/](oclab_voa/), and the firmware is [firmware/voa_player/voa_player.ino](firmware/voa_player/voa_player.ino). Both the published datasets (HDF5) and the recorder's SQLite archive can be read directly; the archive is opened read-only, so playback can be prepared while the recorder runs. Playback never writes to the recorder or its archive.
 
 > **The recordings so far are burst-mode, not continuous.** Each burst stores 0.641 s. A new burst starts every 0.711 s, so about 70 ms after every burst (10 % of the time) was never recorded. The longest truly continuous stretch is therefore one burst. `prepare` refuses a window with gaps unless `--join-bursts` is given. With it, the bursts are joined end to end. The trace then has a seam at every burst boundary and plays about 11 % faster than real time, and the provenance file records `"bursts_joined": true` with the time left out. Describe such runs as emulation driven by recorded data, not as a replay of a continuous record. A recording that is continuous at 1 kHz or faster needs no flag and is used as it is.
+
+## Control window
+
+`playback/voa.sh gui`, or the **OC Lab Playback** desktop shortcut ([oclab-playback.desktop](oclab-playback.desktop); right-click it once and choose *Allow Launching*). One window, with the Arduino 5V pin reading at the top and a shared log at the bottom:
+
+- **Playback.** Lists the prepared traces in `runs/` with their recording, start time, length, scintillation index and fading range. Pick one and a calibration, then *Dry run* or *Play*. Each play is logged and validated automatically. *Stop playback* sets the VOA to 5 V. *Calibrate* runs the calibration, with dialogs for blocking the light and for power-meter readings. *Find good windows* and *Prepare* make new traces from `datasets/`.
+- **VOA sweep.** Steps the VOA through a voltage range with large digits, a countdown and the A0 reading, with pause, next-step and stop. It is logged to `runs/<date>_voa_sweep_gui.csv`, and the VOA is left at 5 V. *Hold one voltage* sets a single level.
+- **5G modem.** Starts and stops `modem_5g_siso_pp.py` (either copy) through [tools/run_modem.py](tools/run_modem.py). The TX gain is limited to 70 dB, the RX gain is set (30 to 40 dB is best at 70 MHz; it cannot harm RX2), and the modem opens in its own window. Playback can run at the same time.
+- **Link check (B210).** Runs [tools/b210_link_sweep.py](tools/b210_link_sweep.py).
+
+The Arduino and the B210 can each be used by one task at a time, and the window refuses a task that would clash. The Maccers copy of the modem expects a 10 MHz reference; without one it warns that `ref_locked` failed and runs on the B210's own clock.
 
 ## What is played
 

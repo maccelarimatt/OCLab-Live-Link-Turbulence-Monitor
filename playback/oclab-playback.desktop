@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OC Lab Playback
+Comment=VOA playback, sweeps, 5G modem and B210 link check
+Exec=/home/sdr/Desktop/OCLab-Live-Link-Turbulence-Monitor/playback/voa.sh gui
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Science;
