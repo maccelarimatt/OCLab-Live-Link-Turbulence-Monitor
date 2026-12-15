@@ -89,7 +89,8 @@ class Board:
     def __init__(self, port: str, limit: int, boot_wait_s: float = BOOT_WAIT_S, link=None):
         if link is None:
             import serial
-            link = serial.Serial(port, BAUD, timeout=0.05)
+            # Exclusive: a second program opening the port would otherwise disturb a run that is playing.
+            link = serial.Serial(port, BAUD, timeout=0.05, exclusive=True)
         self.link = link
         self.limit = int(limit)
         self.port = port
@@ -180,10 +181,16 @@ class Board:
     def _send(self, codes: np.ndarray):
         self.link.write(b"D" + bytes([len(codes)]) + codes.tobytes())
 
-    def play(self, codes):
-        """Play codes at 1 kHz. Returns (board report, A0 samples, UTC start, UTC end, unexpected bytes)."""
+    def play(self, codes, progress=None, stop=None):
+        """Play codes at 1 kHz. Returns (board report, A0 samples, UTC start, UTC end, unexpected bytes).
+
+        ``credit_times`` afterwards holds (samples played, PC time in seconds) for every 64 samples, which ties
+        the Arduino's clock to the PC's. ``progress(decoder)`` is called after each of those. When ``stop()``
+        becomes true the playback is ended early and the report has ``stopped`` set.
+        """
         codes = self._check(codes)
         position = 0
+        self.credit_times = []
         for _ in range(PREFILL_CHUNKS):
             if position < codes.size:
                 self._send(codes[position:position + CHUNK])
@@ -195,19 +202,33 @@ class Board:
         finish_sent = False
         last_data = time.monotonic()
         while decoder.report is None:
+            if stop is not None and stop():
+                self.link.write(b"R")           # Stops at once; the output holds its last value
+                self.link.flush()
+                time.sleep(0.2)
+                self.link.reset_input_buffer()
+                decoder.report = {"played": decoder.credits * CHUNK, "underruns": 0, "i2c_errors": 0,
+                                  "max_late_us": None, "monitor_dropped": 0, "stopped": True}
+                break
             if position >= codes.size and not finish_sent:
                 self.link.write(b"F")
                 self.link.flush()
                 finish_sent = True
-            data = self.link.read(256)
+            data = self.link.read(min(256, max(1, getattr(self.link, "in_waiting", 256))))
             if not data:
                 if time.monotonic() - last_data > STALL_TIMEOUT_S:
                     raise TimeoutError("Playback stalled; the output holds its last value")
                 continue
+            received = time.time()
             last_data = time.monotonic()
-            for _ in range(decoder.feed(data)):
+            before = decoder.credits
+            new = decoder.feed(data)
+            for k in range(new):
+                self.credit_times.append(((before + k + 1) * CHUNK, received))
                 if position < codes.size:
                     self._send(codes[position:position + CHUNK])
                     position += CHUNK
+            if new and progress is not None:
+                progress(decoder)
         ended = datetime.now(timezone.utc)
         return decoder.report, np.array(decoder.monitor, dtype=np.uint16), started, ended, decoder.unexpected

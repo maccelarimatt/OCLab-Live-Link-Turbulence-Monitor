@@ -6,8 +6,9 @@ This folder is the **playback** half of the repository. It takes recordings made
 |---|---|
 | [voa.sh](voa.sh) | Launcher for the lab PC's Python 3.8: `playback/voa.sh <command>`, or `playback/voa.sh gui` for the control window |
 | [oclab_voa/gui.py](oclab_voa/gui.py) | The control window (below) |
-| [tools/run_modem.py](tools/run_modem.py) | Runs the Inatel 5G SISO modem flowgraph unchanged, with its TX gain capped at 70 dB and the RX gain set |
+| [tools/run_modem.py](tools/run_modem.py) | Runs the Inatel 5G SISO modem flowgraph unchanged, with its TX gain capped at 70 dB, the limit of its receive AGC set, larger sample buffers, and extra logs |
 | [oclab_voa/](oclab_voa/) | The `oclab-voa` Python package: read recordings, prepare traces, calibrate, play, validate |
+| `recordings/` | Recorded runs (below). Large, so not in git: back them up elsewhere |
 | [firmware/voa_player/](firmware/voa_player/) | Arduino playback firmware (1 kHz drive, A0 monitor) |
 | [firmware/voa_sweep/](firmware/voa_sweep/), [firmware/voa_driver_test/](firmware/voa_driver_test/) | Bench sketches: slow 0 to 5 V sweep with a large-digit display, and the driver test staircase |
 | [tools/b210_tx_sweep.py](tools/b210_tx_sweep.py), [tools/b210_link_sweep.py](tools/b210_link_sweep.py) | B210 checks of the RF-over-fibre link: TX gain sweep for an RF power meter, and TX/RX sweep with automatic stops that protect RX2 |
@@ -22,14 +23,55 @@ This folder is the **playback** half of the repository. It takes recordings made
 
 ## Control window
 
-`playback/voa.sh gui`, or the **OC Lab Playback** desktop shortcut. It starts with this bench's settings from [lab_defaults.json](lab_defaults.json) (port, TX gain 70 and RX gain 35, sweep steps, and the best window and dark level of each recording), so nothing needs typing for the usual runs. Choosing a recording fills in its window; for a recording not listed there, the window finds the longest clean stretch itself. The 5V pin and the calibration you last used are remembered. The shortcut file is [oclab-playback.desktop](oclab-playback.desktop); right-click it once and choose *Allow Launching*. One window, with the Arduino 5V pin reading at the top and a shared log at the bottom:
+`playback/voa.sh gui`, or the **OC Lab Playback** desktop shortcut. It starts with this bench's settings from [lab_defaults.json](lab_defaults.json) (port, TX gain 65 and RX gain limit 45, the same mean light for every trace, sweep steps, and the best window and dark level of each recording), so nothing needs typing for the usual runs. Choosing a recording fills in its window; for a recording not listed there, the window finds the longest clean stretch itself. The 5V pin and the calibration you last used are remembered. The shortcut file is [oclab-playback.desktop](oclab-playback.desktop); right-click it once and choose *Allow Launching*. One window, with the Arduino 5V pin reading at the top and a shared log at the bottom:
 
 - **Playback.** Lists the prepared traces in `runs/` with their recording, start time, length, scintillation index and fading range. Pick one and a calibration, then *Dry run* or *Play*. Each play is logged and validated automatically. *Stop playback* sets the VOA to 5 V. *Calibrate* runs the calibration, with dialogs for blocking the light and for power-meter readings. *Find good windows* and *Prepare* make new traces from `datasets/`.
+- **Play and record** (on the Playback tab). Plays the selected trace and saves what the light and the modem did. See [Recording a run](#recording-a-run).
 - **VOA sweep.** Steps the VOA through a voltage range with large digits, a countdown and the A0 reading, with pause, next-step and stop. It is logged to `runs/<date>_voa_sweep_gui.csv`, and the VOA is left at 5 V. *Hold one voltage* sets a single level.
-- **5G modem.** Starts and stops `modem_5g_siso_pp.py` (either copy) through [tools/run_modem.py](tools/run_modem.py). The TX gain is limited to 70 dB, the RX gain is set (30 to 40 dB is best at 70 MHz; it cannot harm RX2), and the modem opens in its own window. Playback can run at the same time.
+- **5G modem.** Starts and stops `modem_5g_siso_pp.py` (either copy) through [tools/run_modem.py](tools/run_modem.py). The TX gain is limited to 70 dB, and the modem's receive AGC may raise the RX gain to the limit given (45 dB recommended). Its files stop at 31.5 dB, where the B210's own noise kept this link at 16-QAM with the VOA at 0 V and TX gain 70; at 45 dB it reached 256-QAM. At the default TX gain of 65 it settles at 64-QAM 5/6 (about 27 dB), just below 256-QAM. *MCS* is `auto` (the modem adapts) or one fixed scheme. RX gain does not change the power at RX2. The modem opens in its own window. Playback can run at the same time.
 - **Link check (B210).** Runs [tools/b210_link_sweep.py](tools/b210_link_sweep.py).
 
 The Arduino and the B210 can each be used by one task at a time, and the window refuses a task that would clash. The Maccers copy of the modem expects a 10 MHz reference; without one it warns that `ref_locked` failed and runs on the B210's own clock.
+
+## Recording a run
+
+Start the modem on the *5G modem* tab, select a trace and a calibration on the *Playback* tab, and press *Play and record*. Or, with the modem running:
+
+```
+playback/voa.sh record playback/runs/2026-11-30_1908_1h.csv --cal playback/runs/<calibration>.csv --mean-power 0.45 --note "run 1"
+```
+
+A run is a VOA staircase (16 levels, 4 s each), the trace, and the staircase again, so a drift of the bench during the hour shows up. One hour takes about 63 minutes. *Stop and save* (or Ctrl+C) ends it early and keeps what was played. Each run gets a folder `recordings/<UTC time>_<trace>/`:
+
+| In `run.h5` | Rate | What it is |
+|---|---|---|
+| `drive/` | 1 kHz | Fading asked for (`h`), target light, code sent, and the photodetector (A0) |
+| `rf/` | 1 kHz | Mean power of the B210's samples, and its RX gain |
+| `frames/` | every frame, 909/s | EVM, MCS and bit error ratio after decoding (NaN when the frame header failed) |
+| `channel/` | every 2 s or more | The equaliser's channel estimate over the subcarriers |
+| `constellation/` | every 1000th frame | The first 2,048 equalised symbols |
+| `overruns/` | when they happen | Samples lost between the B210 and the PC |
+
+All of it is on the PC's UTC clock. `summary.json` holds the results (goodput, frame error rate, outages, MCS use, the check of the light against the target, both staircases), the settings, the trace's provenance, the calibration and the `bench` description from [lab_defaults.json](lab_defaults.json). Keep that description true when the hardware changes. `summary.png` shows the run at a glance.
+
+- **Calibration check.** If the light at the first staircase is more than 0.5 dB (rms) away from the calibration, nothing is played and it asks for a new calibration. The VOA's curve moves: one day after the calibration of 14 December it was off by 1.1 dB, and the fading came out 19 % too weak in scintillation index.
+- **Frame error rate** counts frames that never arrived, frames whose header failed and frames with any bit error. The modem sends a known pattern, so the bit errors are measured, not estimated.
+- **Lost samples.** With its own buffers the flowgraph lost B210 samples about 9 times a minute, about 8 ms at a time, which looks like a fade. `run_modem.py` enlarges the USB and GNU Radio buffers. Any loss that still happens is logged and left out of the link's figures, and the run is marked if it exceeds 0.1 % of the time.
+- **Power at RX2** comes from the B210's samples and the carrier calibration of 14 December: about ±2 dB, and it includes the receiver's noise.
+
+### The one-hour traces
+
+[runs/plot_one_hour_traces.py](runs/plot_one_hour_traces.py) draws [them](runs/one_hour_traces.png). All three are whole hours from the night of 30 November, continuous at 1 kHz. The CSV files (100 MB each) are not in git; `prepare` makes them again from the `.json` beside each.
+
+| Trace | Starts (UTC) | Scintillation index, whole hour | Typical within 10 s |
+|---|---|---|---|
+| `2026-11-30_1908_1h` | 19:07:58 | 0.018 | 0.007 |
+| `2026-11-30_2008_1h` | 20:07:59 | 0.100 | 0.040 |
+| `2026-12-01_0008_1h` | 00:07:59 | 0.294 | 0.209 |
+
+- Most of the variance in each hour is slower than 1 Hz, which includes drift of the beam and not only scintillation.
+- All three have narrow peaks at the same frequencies (6.6, 7.8, 9.3, 36.8 and 40.2 Hz). That points to vibration of the link, not turbulence. The band from 5.5 to 12 Hz holds 34, 56 and 57 % of the variance above 1 Hz.
+- 4 December has no usable hour: the beam was blocked or saturated the detector early on, and was lost later.
 
 ## What is played
 

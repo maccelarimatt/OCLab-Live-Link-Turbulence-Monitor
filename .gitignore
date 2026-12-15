@@ -12,3 +12,5 @@ dist/
 build/
 .voa-py38/
 playback/.gui_settings.json
+playback/recordings/
+playback/runs/*_1h.csv

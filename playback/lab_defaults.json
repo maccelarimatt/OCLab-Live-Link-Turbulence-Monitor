@@ -3,14 +3,22 @@
   "arduino_port": "/dev/ttyUSB0",
   "vdd": "5.00",
   "hold_after_v": "5.0",
-  "mean_mode": "largest without clipping",
+  "mean_mode": "mean in calibration units",
+  "mean_value": "0.45",
+  "_mean": "0.45 V on A0 (5.3 dB below the VOA at 0 V) is the same for every trace, so runs differ only in their fading. It leaves room for the highest peak of the three one-hour traces.",
   "sweep": {"from_v": "0", "to_v": "5", "step_v": "0.25", "hold_s": "10"},
   "modem": {
     "flowgraph": "~/Desktop/Maccers USRP Inatel Code/gr-inatel5g/examples/modem_5g_siso_pp.py",
-    "tx_gain": "70",
-    "rx_gain": "35"
+    "tx_gain": "65",
+    "rx_gain": "45"
   },
   "link_check": {"max_tx_gain": "70", "rx_gain": "20", "voa_v": "0"},
+  "bench": {
+    "_about": "Stored with every recorded run. Keep it true: edit it when the hardware changes.",
+    "chain": "B210 RF A TX/RX, laser driver, 1550 nm DFB laser, MEMS VOA, two optical attenuators, collimator, Two-Inch Photodetector, DC block, two RF attenuators, B210 RF B RX2",
+    "laser_wavelength_nm": 1550, "laser_power_mw": 3.5, "optical_attenuators_db": [10, 10], "rf_attenuators_db": [30, 10],
+    "light_monitor": "photodetector MON through 10 kOhm to Arduino A0, 10 bits"
+  },
   "default_recording": "2026-11-30_night",
   "recordings": {
     "2026-11-30_night": {

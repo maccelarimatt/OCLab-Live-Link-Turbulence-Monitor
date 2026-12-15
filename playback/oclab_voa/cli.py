@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from . import analysis, board as board_module, drive, sources, trace as trace_module
+from . import analysis, board as board_module, drive, record, sources, trace as trace_module
 from oclab import __version__
 
 DEFAULT_PORT = "/dev/ttyUSB0"
@@ -186,9 +186,13 @@ def load_trace(path):
     path = Path(path)
     with open(path, encoding="ascii") as file:
         header = file.readline().strip().split(",")
+        body = file.read()
     if "h" not in header:
         raise ValueError(f"{path}: not a prepared trace (needs a header with an 'h' column); run 'prepare' first")
-    data = np.loadtxt(path, delimiter=",", skiprows=1, ndmin=2)
+    values = np.fromstring(body.replace("\n", ","), sep=",")      # quick enough for an hour at 1 kHz
+    if values.size == 0 or values.size % len(header) or values.size != body.count(",") + body.count("\n"):
+        raise ValueError(f"{path} is empty or has non-numeric samples")
+    data = values.reshape(-1, len(header))
     columns = {name: data[:, i] for i, name in enumerate(header)}
     if data.shape[0] == 0 or not np.all(np.isfinite(data)):
         raise ValueError(f"{path} is empty or has non-numeric samples")
@@ -426,6 +430,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--log", help="per-sample log CSV (default: <trace>-run-<UTC time>.csv)")
     p.add_argument("--save-drive", help="also save the drive codes")
     p.set_defaults(run=command_play)
+
+    p = commands.add_parser("record", help="play a trace and record the photodetector and the running 5G modem")
+    p.add_argument("trace", help="trace CSV from 'prepare'")
+    p.add_argument("--cal", required=True, help="calibration CSV from 'calibrate'")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--mean-dbm", type=float, help="mean received power in dBm (µW calibrations)")
+    group.add_argument("--mean-power", type=float, help="mean power in the calibration's unit (default: the largest "
+                       "mean that keeps the peaks inside the range)")
+    p.add_argument("--limit", type=float, help="play only the first LIMIT seconds (for a trial run)")
+    p.add_argument("--step-s", type=float, default=4.0, help="seconds at each staircase level (default 4)")
+    p.add_argument("--report-s", type=float, default=60.0, help="seconds between progress lines (default 60)")
+    p.add_argument("--keep-calibration", action="store_true", help="play even if the VOA no longer follows the calibration")
+    p.add_argument("--note", default="", help="free text stored with the run")
+    p.set_defaults(run=record.command_record)
 
     p = commands.add_parser("validate", help="compare the target with the logged monitor")
     p.add_argument("log", help="log CSV from 'play'")

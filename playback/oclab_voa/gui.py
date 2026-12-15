@@ -7,12 +7,12 @@ Start it with ``playback/voa.sh gui`` (or the desktop shortcut). One window, fou
 * VOA sweep: step the VOA through a voltage range with large digits and A0, or
   hold one voltage.
 * 5G modem: start and stop the Inatel 5G SISO modem flowgraph with the TX gain
-  capped at 70 dB and a chosen RX gain.
+  capped at 70 dB and a chosen RX gain limit, adapting or at one fixed MCS.
 * Link check: the B210 TX/RX sweep that stops itself before RX2 gets too much.
 
 The Arduino and the B210 can each be used by one task at a time; buttons that
 would clash are refused while the other task runs. Playback (Arduino) and the
-modem (B210) can run together.
+modem (B210) can run together, and "Play and record" saves what both did.
 """
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from . import board as board_module, cli, drive
 PLAYBACK = Path(__file__).resolve().parents[1]
 REPO = PLAYBACK.parent
 RUNS = PLAYBACK / "runs"
+RECORDINGS = PLAYBACK / "recordings"
 DATASETS = REPO / "datasets"
 TOOLS = PLAYBACK / "tools"
 SETTINGS = PLAYBACK / ".gui_settings.json"
@@ -72,9 +73,9 @@ def now_utc() -> str:
 
 
 def modem_noise(line: str) -> bool:
-    """The modem prints a timestamp for every received burst; keep those out of the log."""
+    """The modem prints a timestamp for every burst and a message for every MCS change; keep those out of the log."""
     t = line.strip()
-    if "SDR RX timestamp" in t or "SDR samplerate" in t:
+    if "SDR RX timestamp" in t or "SDR samplerate" in t or t.startswith(("(MCS", "****")):
         return True
     try:
         float(t)
@@ -193,7 +194,7 @@ class App:
         ttk.Combobox(row, textvariable=self.mean_mode, width=24, state="readonly",
                      values=("largest without clipping", "mean in calibration units", "mean in dBm (µW cal.)")
                      ).pack(side="left", padx=4)
-        self.mean_value = tk.StringVar(value="")
+        self.mean_value = tk.StringVar(value=LAB.get("mean_value", ""))
         ttk.Entry(row, textvariable=self.mean_value, width=8).pack(side="left")
         ttk.Label(row, text="  Hold after (V):").pack(side="left")
         self.hold = tk.StringVar(value=LAB.get("hold_after_v", "5.0"))
@@ -207,6 +208,18 @@ class App:
         ttk.Button(row, text="Refresh lists", command=self.refresh_files).pack(side="left", padx=6)
         ttk.Button(row, text="Calibrate (A0 monitor)…", command=lambda: self.calibrate(monitor=True)).pack(side="right")
         ttk.Button(row, text="Calibrate (power meter)…", command=lambda: self.calibrate(monitor=False)).pack(side="right", padx=6)
+
+        rec = ttk.LabelFrame(tab, text="Play and record (start the 5G modem first)")
+        rec.pack(fill="x", padx=6, pady=(0, 2))
+        ttk.Button(rec, text="● Play and record", command=self.record).pack(side="left", padx=6, pady=6)
+        ttk.Button(rec, text="■ Stop and save", command=lambda: self.stop_proc("recording")).pack(side="left")
+        ttk.Label(rec, text="  Only the first (s, empty = all):").pack(side="left")
+        self.rec_limit = tk.StringVar(value="")
+        ttk.Entry(rec, textvariable=self.rec_limit, width=6).pack(side="left", padx=4)
+        ttk.Label(rec, text="  Note:").pack(side="left")
+        self.rec_note_text = tk.StringVar(value="")
+        ttk.Entry(rec, textvariable=self.rec_note_text, width=36).pack(side="left", padx=4)
+        ttk.Button(rec, text="Open recordings", command=self.open_recordings).pack(side="right", padx=6)
 
         prep = ttk.LabelFrame(tab, text="Prepare a new trace from a recording")
         prep.pack(fill="x", padx=6, pady=6)
@@ -287,23 +300,30 @@ class App:
         self.modem.trace_add("write", show)
         show()
         md = LAB.get("modem", {})
-        self.tx_gain = tk.StringVar(value=md.get("tx_gain", "70"))
-        self.rx_gain = tk.StringVar(value=md.get("rx_gain", "35"))
+        self.tx_gain = tk.StringVar(value=md.get("tx_gain", "65"))
+        self.rx_gain = tk.StringVar(value=md.get("rx_gain", "45"))
         ttk.Label(box, text="TX gain (dB, max 70):").grid(row=1, column=0, sticky="w", pady=8)
         ttk.Spinbox(box, from_=0, to=MAX_TX_GAIN, increment=1, textvariable=self.tx_gain, width=6).grid(
             row=1, column=1, sticky="w")
-        ttk.Label(box, text="RX gain (dB, 30–40 recommended):").grid(row=1, column=2, sticky="w", padx=(20, 0))
+        ttk.Label(box, text="RX gain limit (dB, 45 recommended):").grid(row=1, column=2, sticky="w", padx=(20, 0))
         ttk.Spinbox(box, from_=0, to=76, increment=1, textvariable=self.rx_gain, width=6).grid(
             row=1, column=3, sticky="w")
+        ttk.Label(box, text="MCS:").grid(row=1, column=4, sticky="w", padx=(20, 4))
+        self.mcs = tk.StringVar(value="auto")
+        ttk.Combobox(box, textvariable=self.mcs, width=6, state="readonly",
+                     values=["auto"] + [str(i) for i in range(14)]).grid(row=1, column=5, sticky="w")
         row = ttk.Frame(tab)
         row.pack(fill="x", padx=6)
         ttk.Button(row, text="▶ Start modem", command=self.start_modem).pack(side="left")
         ttk.Button(row, text="■ Stop modem", command=lambda: self.stop_proc("modem")).pack(side="left", padx=6)
         ttk.Label(tab, justify="left", foreground="#333", text=(
-            "The modem opens in its own window. Its TX gain slider is limited to 70 dB here; the RX gain\n"
-            "(0 in the flowgraph files) is set to the value above. The modem files themselves are not changed.\n"
+            "The modem opens in its own window. Its TX gain slider is limited to 70 dB here. The modem\n"
+            "sets its own RX gain, up to the limit above (31.5 dB in its files, which held it to 16-QAM).\n"
+            "The modem files themselves are not changed.\n"
             "Ports: TX on RF A TX/RX, RX on RF B RX2 (through the DC block and 40 dB).\n"
             "Playback can run at the same time from the Playback tab, to fade the link while the modem runs.\n"
+            "MCS auto lets the modem adapt to the link. A number holds one scheme: 0-3 QPSK, 4-7 16-QAM, 8-10 64-QAM,\n"
+            "11-13 256-QAM. Use it for runs to compare the adaptation with.\n"
             "The Maccers copy expects a 10 MHz reference on the B210's REF input.")).pack(anchor="w", padx=8, pady=12)
 
     def build_link(self, nb):
@@ -329,6 +349,8 @@ class App:
     # ------------------------------------------------------------------ helpers
     def log(self, text: str):
         self.log_text.insert("end", text if text.endswith("\n") else text + "\n")
+        if int(self.log_text.index("end-1c").split(".")[0]) > 5000:
+            self.log_text.delete("1.0", "1000.0")
         self.log_text.see("end")
 
     def update_status(self):
@@ -381,8 +403,12 @@ class App:
             self.events.put(("done", name, rc, on_done))
         threading.Thread(target=reader, daemon=True).start()
 
-    def stop_proc(self, name):
+    def stop_proc(self, name, ask=True):
         proc = self.procs.get(name)
+        rec = self.procs.get("recording")
+        if ask and name == "modem" and rec and rec.poll() is None and not messagebox.askyesno(
+                "Stop modem", "A recording is using the modem. Stopping it ends the recording. Stop it?"):
+            return
         if not proc or proc.poll() is not None:
             self.log("%s is not running." % name)
             return
@@ -400,12 +426,13 @@ class App:
                 except OSError:
                     pass
                 self.root.after(3000, lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
-        self.root.after(5000, escalate)
+        # A recording still has an hour of data to save after it is told to stop.
+        self.root.after(300000 if name == "recording" else 5000, escalate)
 
     def stop_all(self):
-        for name in list(self.procs):
+        for name in sorted(self.procs, key=lambda n: n != "recording"):
             if self.procs[name].poll() is None:
-                self.stop_proc(name)
+                self.stop_proc(name, ask=False)
         self.sweep_stop.set()
 
     def poll(self):
@@ -508,13 +535,7 @@ class App:
             return
         trace = Path(sel[0])
         cmd += ["play", trace, "--cal", RUNS / self.cal.get()]
-        mode, value = self.mean_mode.get(), self.mean_value.get().strip()
-        if mode.startswith("largest"):
-            cmd.append("--fit-mean")
-        elif mode.startswith("mean in dBm"):
-            cmd += ["--mean-dbm", value]
-        else:
-            cmd += ["--mean-power", value]
+        cmd += self.mean_args() or ["--fit-mean"]
         if self.hold.get().strip():
             cmd += ["--hold", self.hold.get().strip()]
         if dry:
@@ -535,6 +556,43 @@ class App:
                 self.log("Playback stopped early; setting the VOA to 5 V.")
                 self.set_voa(5.0)
         self.run_proc("playback", cmd, cwd=REPO, on_done=after)
+
+    def mean_args(self):
+        """Command-line arguments for the chosen mean level; none for the largest without clipping."""
+        mode, value = self.mean_mode.get(), self.mean_value.get().strip()
+        if mode.startswith("largest"):
+            return []
+        return ["--mean-dbm" if mode.startswith("mean in dBm") else "--mean-power", value]
+
+    def record(self):
+        sel = self.traces.selection()
+        if not sel or not self.cal.get():
+            messagebox.showinfo("Record", "Select a trace and a calibration first.")
+            return
+        if self.b210_task != "modem" and not messagebox.askyesno(
+                "Record", "The 5G modem was not started from this window. Is it running already?"):
+            return
+        try:
+            cmd = self.base_cmd()
+            limit = self.rec_limit.get().strip()
+            if limit and float(limit) < 10:
+                raise ValueError("Record at least 10 s")
+        except ValueError as e:
+            messagebox.showerror("Record", str(e))
+            return
+        cmd += ["record", sel[0], "--cal", RUNS / self.cal.get()] + self.mean_args()
+        if limit:
+            cmd += ["--limit", limit]
+        if self.rec_note_text.get().strip():
+            cmd += ["--note", self.rec_note_text.get().strip()]
+        if not self.claim(arduino="recording"):
+            return
+        self.save_settings()
+        self.run_proc("recording", cmd, cwd=REPO)
+
+    def open_recordings(self):
+        RECORDINGS.mkdir(exist_ok=True)
+        subprocess.Popen(["xdg-open", str(RECORDINGS)], env=system_env())
 
     def inspect(self):
         if not self.dataset.get():
@@ -745,7 +803,7 @@ class App:
         self.save_settings()
         path = self.modem_paths[self.modem.get()]
         self.run_proc("modem", [SYSTEM_PYTHON, TOOLS / "run_modem.py", "--flowgraph", path,
-                                "--tx-gain", tx, "--rx-gain", rx], cwd=str(Path(path).parent), env=system_env(),
+                                "--tx-gain", tx, "--rx-gain", rx, "--mcs", self.mcs.get()], cwd=str(Path(path).parent), env=system_env(),
                       quiet=modem_noise)
 
     def run_link(self):
@@ -770,6 +828,10 @@ class App:
     def on_close(self):
         running = [n for n, p in self.procs.items() if p.poll() is None]
         if running or self.arduino_task:
+            if "recording" in running:
+                messagebox.showwarning("Quit", "A recording is running. Press 'Stop and save' and wait for "
+                                               "'recording finished' first.")
+                return
             if not messagebox.askyesno("Quit", "Still running: %s. Stop them and quit?" %
                                        ", ".join(running + ([self.arduino_task] if self.arduino_task else []))):
                 return
