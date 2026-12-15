@@ -8,7 +8,7 @@ This folder is the **playback** half of the repository. It takes recordings made
 | [oclab_voa/gui.py](oclab_voa/gui.py) | The control window (below) |
 | [tools/run_modem.py](tools/run_modem.py) | Runs the Inatel 5G SISO modem flowgraph unchanged, with its TX gain capped at 70 dB, the limit of its receive AGC set, larger sample buffers, and extra logs |
 | [oclab_voa/](oclab_voa/) | The `oclab-voa` Python package: read recordings, prepare traces, calibrate, play, validate |
-| `recordings/` | Recorded runs (below). Large, so not in git: back them up elsewhere |
+| `recordings/` | Recorded runs (below). Each run's summary and plot are in git; the full `run.h5` is too large, so back it up elsewhere |
 | [firmware/voa_player/](firmware/voa_player/) | Arduino playback firmware (1 kHz drive, A0 monitor) |
 | [firmware/voa_sweep/](firmware/voa_sweep/), [firmware/voa_driver_test/](firmware/voa_driver_test/) | Bench sketches: slow 0 to 5 V sweep with a large-digit display, and the driver test staircase |
 | [tools/b210_tx_sweep.py](tools/b210_tx_sweep.py), [tools/b210_link_sweep.py](tools/b210_link_sweep.py) | B210 checks of the RF-over-fibre link: TX gain sweep for an RF power meter, and TX/RX sweep with automatic stops that protect RX2 |

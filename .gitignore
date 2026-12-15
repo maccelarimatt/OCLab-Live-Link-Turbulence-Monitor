@@ -12,5 +12,7 @@ dist/
 build/
 .voa-py38/
 playback/.gui_settings.json
-playback/recordings/
+# Recorded runs: the summary and plot are kept in git, the full data (over 100 MB an hour) is not
+playback/recordings/**/run.h5
+playback/recordings/**/*.part
 playback/runs/*_1h.csv
