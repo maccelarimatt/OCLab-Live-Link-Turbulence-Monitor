@@ -605,8 +605,8 @@ def command_record(args, ask=input):
     if stale:
         shutil.rmtree(folder)                            # only a minute of staircase
         raise ValueError(f"The VOA no longer follows this calibration (off by {raw['calibration_error_db']:.2f} dB; the limit "
-                         f"is {MAX_CALIBRATION_ERROR_DB} dB), so nothing was played. Calibrate again, choose the new "
-                         "calibration and record. (--keep-calibration plays anyway.)")
+                         f"is {MAX_CALIBRATION_ERROR_DB} dB), so nothing was played. Calibrate again WITH THE MODEM "
+                         "RUNNING (it changes the Arduino's supply), choose the new calibration and record. (--keep-calibration plays anyway.)")
     print("VOA left at 5 V. Saving and analysing…", flush=True)
 
     played = min(len(monitor), codes.size)

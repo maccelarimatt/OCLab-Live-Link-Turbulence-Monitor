@@ -209,7 +209,7 @@ class App:
         ttk.Button(row, text="Calibrate (A0 monitor)…", command=lambda: self.calibrate(monitor=True)).pack(side="right")
         ttk.Button(row, text="Calibrate (power meter)…", command=lambda: self.calibrate(monitor=False)).pack(side="right", padx=6)
 
-        rec = ttk.LabelFrame(tab, text="Play and record (start the 5G modem first)")
+        rec = ttk.LabelFrame(tab, text="Play and record (start the 5G modem first, and calibrate while it runs)")
         rec.pack(fill="x", padx=6, pady=(0, 2))
         ttk.Button(rec, text="● Play and record", command=self.record).pack(side="left", padx=6, pady=6)
         ttk.Button(rec, text="■ Stop and save", command=lambda: self.stop_proc("recording")).pack(side="left")
